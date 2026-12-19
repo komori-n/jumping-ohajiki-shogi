@@ -16,9 +16,33 @@ function licenseFiles(): Plugin {
   };
 }
 
+/**
+ * Open Graph / X card tags. Crawlers need absolute URLs, so the deploy workflow passes the
+ * Pages address as SITE_URL; without it (local builds) the image path stays relative.
+ */
+function socialMeta(): Plugin {
+  const site = process.env.SITE_URL?.replace(/\/?$/, '/') ?? '';
+  const title = 'ジャンプ台おはじき将棋';
+  const description = '将棋盤がジャンプ台!! 駒を弾いて相手の駒をぜんぶ落とせ! ブラウザで遊べる 3D おはじき将棋';
+  const tags: [string, string, string][] = [
+    ['property', 'og:type', 'website'],
+    ['property', 'og:title', title],
+    ['property', 'og:description', description],
+    ['property', 'og:image', `${site}og.jpg`],
+    ['property', 'og:image:width', '1200'],
+    ['property', 'og:image:height', '630'],
+    ['name', 'twitter:card', 'summary_large_image'],
+  ];
+  if (site) tags.push(['property', 'og:url', site]);
+  return {
+    name: 'social-meta',
+    transformIndexHtml: () => tags.map(([key, value, content]) => ({ tag: 'meta', attrs: { [key]: value, content }, injectTo: 'head' })),
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [licenseFiles()],
+  plugins: [licenseFiles(), socialMeta()],
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 6000,

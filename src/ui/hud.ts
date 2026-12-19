@@ -6,6 +6,13 @@ function $(id: string): HTMLElement {
   return el;
 }
 
+const HASHTAG = 'ジャンプ台おはじき将棋';
+
+/** The game's address without query or hash. */
+function pageUrl(): string {
+  return location.origin + location.pathname;
+}
+
 export type ResultKind = 'win' | 'lose' | 'draw';
 
 /** Thin wrapper around the static DOM in index.html. */
@@ -21,6 +28,7 @@ export class Hud {
   private readonly hint = $('hint');
   private readonly counts = [$('count-player'), $('count-cpu')];
   private readonly soundBtn = $('btn-sound');
+  private brag = '';
 
   onStart: (d: DifficultyKey) => void = () => {};
   onAgain: () => void = () => {};
@@ -35,6 +43,10 @@ export class Hud {
     });
     $('btn-again').addEventListener('click', () => this.onAgain());
     $('btn-title').addEventListener('click', () => this.onTitle());
+    $('btn-post').addEventListener('click', () => this.post());
+    const share = $('btn-share');
+    if (typeof navigator.share === 'function') share.addEventListener('click', () => void this.share());
+    else share.remove();
     $('btn-retire').addEventListener('click', () => this.onTitle());
     $('btn-view').addEventListener('click', () => this.onView());
     this.soundBtn.addEventListener('click', () => this.onSound());
@@ -99,11 +111,32 @@ export class Hud {
     });
   }
 
+  /** Opens the X (Twitter) post composer with the result. */
+  private post(): void {
+    const q = new URLSearchParams({ text: `${this.shareText()}\n`, url: pageUrl(), hashtags: HASHTAG });
+    window.open(`https://x.com/intent/post?${q}`, '_blank', 'noopener');
+  }
+
+  /** The OS share sheet (mobile browsers). */
+  private async share(): Promise<void> {
+    try {
+      await navigator.share({ title: document.title, text: `${this.shareText()} #${HASHTAG}`, url: pageUrl() });
+    } catch {
+      // Dismissed by the user.
+    }
+  }
+
+  private shareText(): string {
+    return `ジャンプ台おはじき将棋で${this.brag}`;
+  }
+
   setMuted(m: boolean): void {
     this.soundBtn.textContent = m ? '🔇' : '🔊';
   }
 
-  showResult(kind: ResultKind, sub: string): void {
+  /** `brag` is the result line of the share post. */
+  showResult(kind: ResultKind, sub: string, brag: string): void {
+    this.brag = brag;
     const text = $('result-text');
     text.className = `result-text ${kind}`;
     text.textContent = kind === 'win' ? 'WIN!!' : kind === 'lose' ? 'LOSE...' : 'DRAW!';

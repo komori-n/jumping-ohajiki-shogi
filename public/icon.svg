@@ -9,29 +9,20 @@
       <stop offset="1" stop-color="#d6913c"/>
     </linearGradient>
     <linearGradient id="arc" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#ff2fa8"/>
-      <stop offset="0.5" stop-color="#ffe600"/>
-      <stop offset="1" stop-color="#19e6ff"/>
+      <stop offset="0" stop-color="#ffe600"/>
+      <stop offset="1" stop-color="#ff2fa8"/>
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="26" fill="url(#bg)"/>
-  <!-- Floor glow -->
-  <ellipse cx="64" cy="112" rx="52" ry="7" fill="none" stroke="#19e6ff" stroke-width="2.5" opacity="0.8"/>
-  <!-- Two tilted boards forming a "ハ" -->
-  <g stroke-linejoin="round">
-    <polygon points="10,104 56,72 61,80 17,111" fill="url(#wood)" stroke="#ff2fa8" stroke-width="3.5"/>
-    <polygon points="118,104 72,72 67,80 111,111" fill="url(#wood)" stroke="#19e6ff" stroke-width="3.5"/>
+  <!-- One tilted board: a ramp rising to the right -->
+  <polygon points="4,110 84,64 96,84 16,128" fill="url(#wood)" stroke="#19e6ff" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M28 108 L84 76" stroke="#8a5a1e" stroke-width="2.5" opacity="0.6"/>
+  <!-- Flight arc off the top edge -->
+  <path d="M90 64 Q102 28 120 44" fill="none" stroke="url(#arc)" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 9"/>
+  <!-- Flying king -->
+  <g transform="translate(62 40) rotate(-20)">
+    <polygon points="0,-30 21,-17 26,28 -26,28 -21,-17" fill="url(#wood)" stroke="#ff2fa8" stroke-width="5" stroke-linejoin="round"/>
+    <text x="0" y="18" font-size="34" font-weight="900" text-anchor="middle" font-family="serif" fill="#1a0a02">王</text>
   </g>
-  <!-- Flight arc -->
-  <path d="M30 92 Q64 8 100 70" fill="none" stroke="url(#arc)" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 8"/>
-  <!-- Flying piece -->
-  <g transform="translate(64 34) rotate(18)">
-    <polygon points="0,-21 14,-12 18,19 -18,19 -14,-12" fill="url(#wood)" stroke="#ffe600" stroke-width="3.5" stroke-linejoin="round"/>
-    <text x="0" y="12" font-size="22" font-weight="900" text-anchor="middle" font-family="serif" fill="#1a0a02">王</text>
-  </g>
-  <!-- Sparkles -->
-  <g fill="#ffe600">
-    <polygon points="98,22 101,29 108,32 101,35 98,42 95,35 88,32 95,29"/>
-    <polygon points="26,30 28,34 32,36 28,38 26,42 24,38 20,36 24,34" fill="#ff7af2"/>
-  </g>
+  <polygon points="112,12 115,20 123,23 115,26 112,34 109,26 101,23 109,20" fill="#ffe600"/>
 </svg>

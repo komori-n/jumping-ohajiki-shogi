@@ -409,6 +409,18 @@ button {
   text-shadow: 0 0 20px var(--lime);
 }
 
+.share-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.share-btn {
+  font-size: 16px;
+  padding: 8px 18px;
+  cursor: pointer;
+}
+
 .result-sub {
   font-weight: 800;
   font-size: clamp(16px, 4vw, 22px);

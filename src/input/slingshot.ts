@@ -25,6 +25,8 @@ import type { PieceMesh } from '../world/models/piece';
 export const FULL_PULL_SCREEN = 0.4;
 /** Same for a mouse: the pointer can leave the window, so a longer pull gives finer power. */
 export const FULL_PULL_MOUSE = 0.5;
+/** A mouse drag this close to the window edge switches to pointer lock. */
+const EDGE_LOCK_PX = 6;
 /** Power change per mouse-wheel notch while aiming (Shift: a quarter of it). */
 const WHEEL_STEP = 0.02;
 /** Length (cm) of the rubber band drawn at full power. */
@@ -89,6 +91,7 @@ export class Slingshot {
   private mouse = false;
   /** Pointer lock is active (mouse drags): movement is unbounded by the screen edges. */
   private locked = false;
+  private lockRequested = false;
   private readonly extra = new Vector2();
   private charging = false;
 
@@ -276,17 +279,11 @@ export class Slingshot {
     this.real.set(e.clientX, e.clientY);
     this.touch.set(e.clientX, e.clientY);
     this.mouse = e.pointerType === 'mouse';
-    if (this.mouse) {
-      // Pointer lock: the hidden pointer keeps reporting movement past the screen edge, so
-      // any pull length is reachable. Falls back to plain tracking if refused.
-      const request = this.dom.requestPointerLock?.() as Promise<void> | undefined;
-      request?.catch?.(() => undefined);
-    } else {
-      try {
-        this.dom.setPointerCapture(e.pointerId);
-      } catch {
-        // Capture is best effort; window listeners still track the drag.
-      }
+    this.lockRequested = false;
+    try {
+      this.dom.setPointerCapture(e.pointerId);
+    } catch {
+      // Capture is best effort; window listeners still track the drag.
     }
     this.extra.set(0, 0);
     this.charging = false;
@@ -329,8 +326,30 @@ export class Slingshot {
     this.finger.x += dx * gain;
     this.finger.y += dy * gain;
     if (!this.locked) this.real.set(e.clientX, e.clientY);
+    if (this.mouse && !this.locked && !this.lockRequested && this.nearEdge(e)) this.requestLock();
     this.refresh();
   };
+
+  private nearEdge(e: PointerEvent): boolean {
+    return (
+      e.clientX < EDGE_LOCK_PX ||
+      e.clientY < EDGE_LOCK_PX ||
+      e.clientX > window.innerWidth - EDGE_LOCK_PX ||
+      e.clientY > window.innerHeight - EDGE_LOCK_PX
+    );
+  }
+
+  /**
+   * Pointer lock once a mouse drag reaches the window edge: the hidden pointer keeps
+   * reporting movement past the screen edge, so any pull length is reachable. Locking only
+   * then keeps the browser's "press Esc" notice off the screen for ordinary shots. Falls back
+   * to plain tracking if refused.
+   */
+  private requestLock(): void {
+    this.lockRequested = true;
+    const request = this.dom.requestPointerLock?.() as Promise<void> | undefined;
+    request?.catch?.(() => undefined);
+  }
 
   private readonly onUp = (e: PointerEvent): void => {
     if (!this.active) return;
