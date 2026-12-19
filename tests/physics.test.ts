@@ -112,9 +112,9 @@ describe('trajectory guide', () => {
     const id = pieceAt(1, 7);
     const dir = surfaceDirection(PLAYER, 0);
     const body = tw.body(id)!;
-    const path = new TrajectoryProbe(R).predict('P', tw.position(id)!, quat(body.rotation()), PLAYER, dir, 0.65);
+    const path = new TrajectoryProbe(R).predict('P', tw.position(id)!, quat(body.rotation()), PLAYER, dir, 0.62);
     const predicted = path[path.length - 1];
-    tw.flick(id, dir, 0.65);
+    tw.flick(id, dir, 0.62);
     let landing = null;
     for (let i = 0; i < 120 * 3 && !landing; i++) {
       tw.step();

@@ -141,7 +141,7 @@ export class Game {
     this.hud.thinking(true);
     const started = performance.now();
     const shot = await cpu.think(tw.snapshot());
-    const wait = Math.max(0, 1100 - (performance.now() - started));
+    const wait = Math.max(0, 600 - (performance.now() - started));
     await new Promise((r) => setTimeout(r, wait));
     if (match !== this.matchId || this.phase !== 'cpu') return;
     this.hud.thinking(false);
@@ -154,7 +154,7 @@ export class Game {
     // Wind-up: make the chosen piece glow before firing.
     for (let i = 0; i <= 10; i++) {
       mesh.setHighlight(i / 10);
-      await new Promise((r) => setTimeout(r, 45));
+      await new Promise((r) => setTimeout(r, 30));
       if (match !== this.matchId) return;
     }
     mesh.setHighlight(0);

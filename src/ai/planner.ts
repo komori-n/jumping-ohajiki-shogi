@@ -17,15 +17,17 @@ export interface Difficulty {
   /** Lookahead: the best finalists are checked against `replies` simulated enemy replies. */
   replyTop: number;
   replies: number;
+  /** Time budget (ms) for the robust and lookahead stages; past it the best so far is played. */
+  budgetMs: number;
   /** Execution noise applied after planning. */
   angleNoise: number;
   powerNoise: number;
 }
 
 export const DIFFICULTIES: Record<DifficultyKey, Difficulty> = {
-  easy: { label: 'よわい', candidates: 6, robustTop: 0, robustSamples: 0, replyTop: 0, replies: 0, angleNoise: 0.2, powerNoise: 0.06 },
-  normal: { label: 'ふつう', candidates: 22, robustTop: 3, robustSamples: 2, replyTop: 0, replies: 0, angleNoise: 0.05, powerNoise: 0.015 },
-  hard: { label: 'つよい', candidates: 44, robustTop: 6, robustSamples: 2, replyTop: 6, replies: 12, angleNoise: 0.015, powerNoise: 0.005 },
+  easy: { label: 'よわい', candidates: 6, robustTop: 0, robustSamples: 0, replyTop: 0, replies: 0, budgetMs: Infinity, angleNoise: 0.2, powerNoise: 0.06 },
+  normal: { label: 'ふつう', candidates: 22, robustTop: 3, robustSamples: 2, replyTop: 0, replies: 0, budgetMs: Infinity, angleNoise: 0.05, powerNoise: 0.015 },
+  hard: { label: 'つよい', candidates: 36, robustTop: 5, robustSamples: 1, replyTop: 5, replies: 10, budgetMs: 1500, angleNoise: 0.015, powerNoise: 0.005 },
 };
 
 export interface Shot {
@@ -347,7 +349,7 @@ function summarize(tw: TableWorld): Summary[] {
 }
 
 /** Simulates a shot to rest (or a time limit) and resolves outs and flips. */
-export function simulateShot(tw: TableWorld, shot: Shot, maxSeconds = 5): void {
+export function simulateShot(tw: TableWorld, shot: Shot, maxSeconds = 3.5): void {
   const dir = shotDirection(tw, shot);
   if (!dir) return;
   tw.flick(shot.pieceId, dir, shot.power);
@@ -494,6 +496,9 @@ export interface PlanResult {
  * Picks a shot: simulates candidates from `snap`, then re-simulates the best ones with the
  * difficulty's execution noise and keeps the most reliable.
  */
+/** Candidates always simulated, however slow the device. */
+const MIN_FIRST_PASS = 12;
+
 export function planShot(
   R: Rapier,
   snap: WorldSnapshot,
@@ -502,6 +507,8 @@ export function planShot(
   side: Side = CPU,
 ): PlanResult {
   const rand = mulberry32(seed);
+  const start = performance.now();
+  const overBudget = () => performance.now() - start > difficulty.budgetMs;
   const base = TableWorld.fromSnapshot(R, snap);
   const before = summarize(base);
   const probe = new TrajectoryProbe(R);
@@ -515,24 +522,32 @@ export function planShot(
     tw.free();
     return s;
   };
-  let scored = candidates.map((shot) => ({ shot, score: evaluate(shot) }));
+  // First pass: on slow devices stop after half the budget (but always try a dozen shots).
+  let scored: { shot: Shot; score: number }[] = [];
+  for (const shot of candidates) {
+    if (scored.length >= MIN_FIRST_PASS && performance.now() - start > difficulty.budgetMs / 2) break;
+    scored.push({ shot, score: evaluate(shot) });
+  }
   let evaluated = scored.length;
   scored.sort((a, b) => b.score - a.score);
   const ranked = scored.slice();
   if (difficulty.robustTop > 0 && difficulty.robustSamples > 0) {
-    const top = distinctTop(scored, difficulty.robustTop).map(({ shot, score }) => {
+    // Finalists are visited best first; past the budget the rest are dropped.
+    const top: { shot: Shot; score: number }[] = [];
+    for (const { shot, score } of distinctTop(scored, difficulty.robustTop)) {
+      if (top.length > 0 && overBudget()) break;
       let total = score;
       for (let i = 0; i < difficulty.robustSamples; i++) {
         total += evaluate(jitterShot(shot, difficulty, rand));
         evaluated++;
       }
-      return { shot, score: total / (difficulty.robustSamples + 1) };
-    });
+      top.push({ shot, score: total / (difficulty.robustSamples + 1) });
+    }
     scored = top.sort((a, b) => b.score - a.score);
   }
-  if (difficulty.replyTop > 0 && difficulty.replies > 0) {
+  if (difficulty.replyTop > 0 && difficulty.replies > 0 && !overBudget()) {
     const enemy = (1 - side) as Side;
-    scored = distinctTop(scored, difficulty.replyTop).map(({ shot, score }) => {
+    const lookahead = ({ shot, score }: { shot: Shot; score: number }) => {
       const tw = TableWorld.fromSnapshot(R, snap);
       simulateShot(tw, shot);
       if (decideOutcome(tw.remaining())) {
@@ -560,8 +575,13 @@ export function planShot(
       const worst = results.slice(0, 3);
       const reply = worst.reduce((a, b) => a + b, 0) / worst.length;
       return { shot, score: 0.25 * score + 0.75 * reply };
-    });
-    scored.sort((a, b) => b.score - a.score);
+    };
+    const checked: { shot: Shot; score: number }[] = [];
+    for (const finalist of distinctTop(scored, difficulty.replyTop)) {
+      if (checked.length > 0 && overBudget()) break;
+      checked.push(lookahead(finalist));
+    }
+    scored = checked.sort((a, b) => b.score - a.score);
   }
   const best = scored[0];
   return { shot: best?.shot ?? null, score: best?.score ?? -Infinity, evaluated, ranked };

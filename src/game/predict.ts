@@ -1,7 +1,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { BOARD_FRAMES, boardUnder, toLocal, type Side } from '../world/layout';
-import { PHYSICS, buildTable, configure, pieceCollider, type Rapier } from '../world/physics';
+import { PHYSICS, buildTable, flickSpeed, configure, pieceCollider, type Rapier } from '../world/physics';
 import { PIECE_SPECS, type PieceKind } from './pieces';
 
 const MAX_SECONDS = 3;
@@ -54,7 +54,7 @@ export class TrajectoryProbe {
     body.setRotation(rot, true);
     body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    const speed = PHYSICS.maxFlickSpeed * power;
+    const speed = flickSpeed(power);
     const m = body.mass();
     body.applyImpulse({ x: dir.x * speed * m, y: dir.y * speed * m, z: dir.z * speed * m }, true);
 

@@ -4,6 +4,8 @@ import { CPU, PLAYER } from '../src/world/layout';
 import { TableWorld, initPhysics, type Rapier } from '../src/world/physics';
 
 let R: Rapier;
+// No time budget, so results do not depend on machine speed.
+const HARD = { ...DIFFICULTIES.hard, budgetMs: Infinity };
 
 beforeAll(async () => {
   R = await initPhysics();
@@ -17,14 +19,16 @@ describe('CPU planner', () => {
     expect(result.shot).not.toBeNull();
     expect(tw.pieces[result.shot!.pieceId].owner).toBe(CPU);
     const d = DIFFICULTIES.normal;
-    expect(result.evaluated).toBe(d.candidates + d.robustTop * d.robustSamples);
+    // Near-duplicate finalists are merged, so the robust stage may check fewer.
+    expect(result.evaluated).toBeGreaterThan(d.candidates);
+    expect(result.evaluated).toBeLessThanOrEqual(d.candidates + d.robustTop * d.robustSamples);
     tw.free();
   });
 
   it('つよい also simulates enemy replies to its best candidates', () => {
     const tw = TableWorld.create(R);
     for (let i = 0; i < 90; i++) tw.step();
-    const d = DIFFICULTIES.hard;
+    const d = HARD;
     const result = planShot(R, tw.snapshot(), d, 3);
     expect(result.evaluated).toBeGreaterThan(d.candidates + d.robustTop * d.robustSamples);
     tw.free();
@@ -53,7 +57,7 @@ describe('CPU tactics (つよい)', () => {
     const { tw, BOARD_FRAMES, toLocal } = await setup();
     const snap = tw.snapshot();
     for (let seed = 1; seed < 4; seed++) {
-      const { shot } = planShot(R, snap, DIFFICULTIES.hard, seed);
+      const { shot } = planShot(R, snap, HARD, seed);
       const piece = tw.pieces[shot!.pieceId];
       const l = toLocal(BOARD_FRAMES[CPU], tw.position(piece.id)!);
       // The king (centre file) or the piece in front of it (the 5-7 pawn).
@@ -72,7 +76,7 @@ describe('CPU tactics (つよい)', () => {
     for (let i = 0; i < 120; i++) tw.step();
     const snap = tw.snapshot();
     for (let seed = 100; seed < 104; seed++) {
-      const { shot } = planShot(R, snap, DIFFICULTIES.hard, seed);
+      const { shot } = planShot(R, snap, HARD, seed);
       if (tw.pieces[shot!.pieceId].kind === 'K') continue;
       // Any other piece is moved only to safety in the upper half of its own board.
       const sim = TableWorld.fromSnapshot(R, snap);
@@ -93,7 +97,7 @@ describe('CPU tactics (つよい)', () => {
     body.setRotation(BOARD_FRAMES[PLAYER].quaternion, true);
     for (let i = 0; i < 120; i++) tw.step();
     const snap = tw.snapshot();
-    const { shot } = planShot(R, snap, DIFFICULTIES.hard, 5);
+    const { shot } = planShot(R, snap, HARD, 5);
     expect(shot!.pieceId).toBe(king.id);
     tw.free();
   });

@@ -33,6 +33,8 @@ export const PHYSICS = {
   density: 0.6,
   /** Launch speed (cm/s) at full power. */
   maxFlickSpeed: 450,
+  /** Fraction of the top speed even the lightest flick gets, so a tap reaches a neighbour. */
+  minFlickFraction: 0.08,
   softCcdPrediction: 2,
   /** Pieces whose center drops below this height have hit the floor. */
   floorHitY: FLOOR_Y + 2.2,
@@ -148,7 +150,7 @@ export class TableWorld {
   flick(id: number, dir: Vector3, power: number): void {
     const body = this.bodies.get(id);
     if (!body) return;
-    const speed = PHYSICS.maxFlickSpeed * Math.min(Math.max(power, 0), 1);
+    const speed = flickSpeed(power);
     const m = body.mass();
     body.wakeUp();
     body.applyImpulse({ x: dir.x * speed * m, y: dir.y * speed * m, z: dir.z * speed * m }, true);
@@ -253,6 +255,12 @@ export class TableWorld {
   free(): void {
     this.world.free();
   }
+}
+
+/** Launch speed (cm/s) for a power in 0..1. */
+export function flickSpeed(power: number): number {
+  const p = Math.min(Math.max(power, 0), 1);
+  return PHYSICS.maxFlickSpeed * (PHYSICS.minFlickFraction + (1 - PHYSICS.minFlickFraction) * p);
 }
 
 export function configure(world: RAPIER.World): void {
