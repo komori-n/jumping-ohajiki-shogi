@@ -1,5 +1,4 @@
 import {
-  AdditiveBlending,
   BufferGeometry,
   Color,
   DoubleSide,
@@ -152,16 +151,16 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
     this.receiveShadow = true;
     if (kind === 'K') {
       this.crown = new Sprite(
-        new SpriteMaterial({ map: crownTexture(`#${OWNER_COLORS[owner].getHexString()}`), depthWrite: false }),
+        new SpriteMaterial({ map: crownTexture(`#${OWNER_COLORS[owner].getHexString()}`), depthWrite: false, opacity: 0.85 }),
       );
-      this.crown.scale.set(3.4, 3.4, 1);
+      this.crown.scale.set(1.9, 1.9, 1);
       // Drawn above its anchor in screen space, so it never covers the piece's face.
       this.crown.center.set(0.5, -0.45);
       this.crown.renderOrder = 2;
       // Gold ring around the base, in the piece's own frame so it lies on the board.
       this.aura = new Mesh(
-        new RingGeometry(spec.width * 0.75, spec.width * 1.05, 40),
-        new MeshBasicMaterial({ color: '#ffd21f', transparent: true, opacity: 0.8, blending: AdditiveBlending, depthWrite: false, side: DoubleSide }),
+        new RingGeometry(spec.width * 0.8, spec.width * 0.92, 40),
+        new MeshBasicMaterial({ color: '#e0b020', transparent: true, opacity: 0.35, depthWrite: false, side: DoubleSide }),
       );
       this.aura.rotation.x = -Math.PI / 2;
       this.aura.position.y = -halfThickness(spec, 0) + 0.05;
@@ -172,15 +171,12 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
   /** Animates the king marker; call after the piece transform is updated. */
   updateMarker(time: number): void {
     if (!this.crown || !this.aura) return;
-    const pulse = 0.5 + 0.5 * Math.sin(time * 4);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 2);
     this.crown.visible = this.visible;
     this.crown.position.copy(this.position);
     this.crown.position.y += 1.2;
-    this.crown.center.y = -0.45 - Math.sin(time * 2.5) * 0.12;
-    const s = 2.8 + pulse * 0.35;
-    this.crown.scale.set(s, s, 1);
-    this.aura.material.opacity = 0.45 + pulse * 0.45;
-    this.aura.scale.setScalar(1 + pulse * 0.12);
+    this.crown.center.y = -0.45 - Math.sin(time * 2) * 0.06;
+    this.aura.material.opacity = 0.25 + pulse * 0.15;
   }
 
   dispose(): void {

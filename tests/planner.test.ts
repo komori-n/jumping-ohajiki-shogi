@@ -21,6 +21,15 @@ describe('CPU planner', () => {
     tw.free();
   });
 
+  it('つよい also simulates enemy replies to its best candidates', () => {
+    const tw = TableWorld.create(R);
+    for (let i = 0; i < 90; i++) tw.step();
+    const d = DIFFICULTIES.hard;
+    const result = planShot(R, tw.snapshot(), d, 3);
+    expect(result.evaluated).toBeGreaterThan(d.candidates + d.robustTop * d.robustSamples);
+    tw.free();
+  });
+
   it('is deterministic for the same seed', () => {
     const tw = TableWorld.create(R);
     const snap = tw.snapshot();

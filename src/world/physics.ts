@@ -27,8 +27,8 @@ export function initPhysics(): Promise<Rapier> {
 export const PHYSICS = {
   gravity: 981,
   timestep: 1 / 120,
-  pieceFriction: 0.65,
-  surfaceFriction: 0.65,
+  pieceFriction: 0.55,
+  surfaceFriction: 0.55,
   restitution: 0.2,
   density: 0.6,
   /** Launch speed (cm/s) at full power. */
