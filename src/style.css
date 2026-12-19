@@ -578,8 +578,18 @@ button {
 
   .hud-buttons {
     top: auto;
-    bottom: 56px;
+    bottom: 8px;
     right: 8px;
+    flex-direction: row;
+  }
+
+  .pill {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+
+  .hint {
+    bottom: 52px;
   }
 
   .power {
@@ -612,4 +622,24 @@ button {
   transform: translateX(-50%) scale(1.15);
   background: rgba(255, 40, 80, 0.85);
   border-style: solid;
+}
+
+.power.charging .power-track {
+  box-shadow: 0 0 26px var(--yellow);
+  animation: charge-shake 0.12s linear infinite;
+}
+
+.power.charging .power-label::after {
+  content: ' CHARGE!';
+  color: var(--yellow);
+}
+
+@keyframes charge-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(2px);
+  }
 }

@@ -22,7 +22,7 @@ export interface Difficulty {
 export const DIFFICULTIES: Record<DifficultyKey, Difficulty> = {
   easy: { label: 'よわい', candidates: 6, robustTop: 0, robustSamples: 0, angleNoise: 0.2, powerNoise: 0.06 },
   normal: { label: 'ふつう', candidates: 22, robustTop: 3, robustSamples: 2, angleNoise: 0.05, powerNoise: 0.015 },
-  hard: { label: 'つよい', candidates: 36, robustTop: 6, robustSamples: 3, angleNoise: 0.015, powerNoise: 0.005 },
+  hard: { label: 'つよい', candidates: 44, robustTop: 6, robustSamples: 3, angleNoise: 0.015, powerNoise: 0.005 },
 };
 
 export interface Shot {
@@ -141,24 +141,24 @@ function generateCandidates(
   const onEnemy = mine.filter((id) => boardUnder(tw.position(id)!) !== side);
   const king = mine.find((id) => tw.pieces[id].kind === 'K');
   const pick = (ids: number[]) => ids[Math.floor(rand() * ids.length)];
-  // Own pieces close to the low outer edge are at risk.
-  const exposed = onOwn.filter((id) => {
-    if (tw.pieces[id].kind === 'K') return false;
-    const local = toLocal(BOARD_FRAMES[side], tw.position(id)!);
-    return local.z > BOARD.depth / 2 - 7;
-  });
+  // Own pieces that could easily be knocked off.
+  const exposed = onOwn.filter((id) => tw.pieces[id].kind !== 'K' && danger(tw.position(id)!, side) > 0.2);
+  const defenseShare = exposed.length > 0 ? Math.min(0.55, 0.2 + 0.08 * exposed.length) : 0;
+  const center = BOARD_FRAMES[side].position;
 
   for (let i = 0; i < count; i++) {
     const roll = rand();
     const target = pickTarget(tw, enemy, rand);
-    if (roll < 0.15 && exposed.length > 0) {
-      // Defense: nudge an exposed piece a little up the slope.
-      shots.push({ pieceId: pick(exposed), angle: (rand() - 0.5) * 0.5, power: 0.18 + rand() * 0.17 });
+    if (roll < defenseShare) {
+      // Defense: move an exposed piece toward the middle of its board.
+      const pieceId = pick(exposed);
+      const angle = (angleToward(tw, pieceId, center) ?? 0) + (rand() - 0.5) * 0.6;
+      shots.push({ pieceId, angle, power: 0.15 + rand() * 0.25 });
       continue;
     }
-    if (roll < 0.3 && onEnemy.length > 0 && target) {
-      // A piece already in the enemy camp: slide it into a nearby target.
-      const pieceId = pick(onEnemy);
+    if (roll < defenseShare + 0.15 && onEnemy.length > 0 && target) {
+      // A piece already in the enemy camp (preferably the king): slide it into a target.
+      const pieceId = king !== undefined && onEnemy.includes(king) && rand() < 0.7 ? king : pick(onEnemy);
       const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.15;
       shots.push({ pieceId, angle, power: 0.15 + rand() * 0.4 });
       continue;
@@ -167,10 +167,10 @@ function generateCandidates(
       shots.push({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
       continue;
     }
-    // Attack: jump at a target, often with the king (it respawns, so it is a cheap striker).
-    const useKing = king !== undefined && onOwn.includes(king) && rand() < 0.35;
+    // Attack: mostly with the king, which respawns and so risks nothing but tempo.
     const shooters = onOwn.filter((id) => tw.pieces[id].kind !== 'K');
-    const pieceId = useKing || shooters.length === 0 ? (king ?? pick(onOwn)) : pick(shooters);
+    const kingReady = king !== undefined && onOwn.includes(king);
+    const pieceId = kingReady && (rand() < 0.85 || shooters.length === 0) ? king : pick(shooters.length > 0 ? shooters : onOwn);
     const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.08;
     const power = aimPower(tw, probe, pieceId, angle, target, 1 + rand() * 6) ?? 0.65;
     shots.push({ pieceId, angle, power });
@@ -208,29 +208,55 @@ function edgeDistance(pos: Vector3): number {
   return Math.min(BOARD.width / 2 - Math.abs(l.x), BOARD.depth / 2 - Math.abs(l.z));
 }
 
+/**
+ * How likely a piece of `owner` at `pos` is to be knocked off (0 = safe, 1 = on the brink).
+ * Pieces near the low outer edge or the sides of their own board are at risk; a piece
+ * stranded on the enemy board is always fairly exposed.
+ */
+function danger(pos: Vector3, owner: Side): number {
+  const side = boardUnder(pos);
+  if (side === null) return 1;
+  const l = toLocal(BOARD_FRAMES[side], pos);
+  const toOuter = BOARD.depth / 2 - l.z;
+  const toSide = BOARD.width / 2 - Math.abs(l.x);
+  const toInner = l.z + BOARD.depth / 2;
+  const d = Math.min(toOuter, toSide, toInner + 4);
+  const edge = Math.max(0, 9 - d) / 9;
+  return side === owner ? edge : Math.max(0.6, edge);
+}
+
 export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): number {
-  const outcome = decideOutcome(after.remaining());
+  const remaining = after.remaining();
+  const outcome = decideOutcome(remaining);
   if (outcome) {
     if (outcome.kind === 'draw') return -500;
     return outcome.winner === side ? 100000 : -100000;
   }
+  const enemy = (1 - side) as Side;
+  // Every piece matters more as the army shrinks.
+  const ownWeight = 1 + 12 / Math.max(1, remaining[side]);
+  // Guarding exposed pieces matters little in the opening (the back rank always sits near
+  // the edge) and becomes critical as the army shrinks.
+  const guard = Math.min(1, Math.max(0.12, (12 - remaining[side]) / 9));
+  const enemyWeight = 1 + 6 / Math.max(1, remaining[enemy]);
   let score = 0;
   for (const p of after.pieces) {
     if (before[p.id].out) continue;
     const mine = p.owner === side;
     if (p.kind === 'K') {
       // A fallen king only costs tempo: it respawns.
-      if (p.out) score += mine ? -10 : 6;
+      if (p.out) score += mine ? -8 : 6;
       continue;
     }
-    const v = PIECE_SPECS[p.kind].value + 2;
-    if (p.out) {
-      score += mine ? -v * 8 : v * 10;
-      continue;
-    }
-    // Pieces far from the edges are safe; ones near an edge are about to fall.
+    const v = PIECE_SPECS[p.kind].value + 3;
     const pos = after.position(p.id);
-    if (pos) score += Math.min(edgeDistance(pos), 10) * (mine ? 1.2 : -1.0);
+    const risk = p.out || !pos ? 1 : danger(pos, p.owner);
+    if (mine) {
+      // An exposed piece is likely to be knocked off next turn: count it as nearly lost.
+      score -= v * ownWeight * 12 * (p.out ? 1 : risk * guard);
+    } else {
+      score += v * enemyWeight * (p.out ? 10 : 2.5 * risk);
+    }
   }
   return score;
 }
@@ -239,6 +265,8 @@ export interface PlanResult {
   shot: Shot | null;
   score: number;
   evaluated: number;
+  /** All first-pass candidates with their scores, best first (for inspection and tests). */
+  ranked: { shot: Shot; score: number }[];
 }
 
 /**
@@ -269,6 +297,7 @@ export function planShot(
   let scored = candidates.map((shot) => ({ shot, score: evaluate(shot) }));
   let evaluated = scored.length;
   scored.sort((a, b) => b.score - a.score);
+  const ranked = scored.slice();
   if (difficulty.robustTop > 0 && difficulty.robustSamples > 0) {
     const top = scored.slice(0, difficulty.robustTop).map(({ shot, score }) => {
       let total = score;
@@ -281,7 +310,7 @@ export function planShot(
     scored = top.sort((a, b) => b.score - a.score);
   }
   const best = scored[0];
-  return { shot: best?.shot ?? null, score: best?.score ?? -Infinity, evaluated };
+  return { shot: best?.shot ?? null, score: best?.score ?? -Infinity, evaluated, ranked };
 }
 
 /** Applies execution noise according to difficulty. */

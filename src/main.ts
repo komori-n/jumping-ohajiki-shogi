@@ -40,9 +40,9 @@ async function main(): Promise<void> {
   game.showcase();
   rig.setView('side');
 
-  new Slingshot(stage.renderer.domElement, stage.camera, stage.scene, {
+  const slingshot = new Slingshot(stage.renderer.domElement, stage.camera, stage.scene, {
     selectable: () => game.selectable(),
-    onAim: (p) => game.aimPower(p),
+    onAim: (p, charging) => game.aimPower(p, charging),
     onFire: (id, dir, power) => game.fire(id, dir, power),
     onCancel: () => game.aimPower(null),
     predict: (id, dir, power) => game.predict(id, dir, power),
@@ -90,6 +90,7 @@ async function main(): Promise<void> {
     last = now;
     t += dt;
     game.update(dt);
+    slingshot.tick(dt);
     rig.update(dt);
     stage.update(t);
     rig.beginShake();

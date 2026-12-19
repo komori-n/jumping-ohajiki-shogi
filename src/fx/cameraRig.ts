@@ -13,10 +13,10 @@ interface ViewSpec {
 }
 
 const VIEWS: Record<ViewName, ViewSpec> = {
-  player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 3), fitW: 46, fitH: 100 },
+  player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 8), fitW: 48, fitH: 112 },
   side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 18, 0), fitW: 125, fitH: 70 },
   top: { dir: new Vector3(0, 150, 4).normalize(), target: new Vector3(0, 15, 0), fitW: 46, fitH: 96 },
-  enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -3), fitW: 46, fitH: 100 },
+  enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -8), fitW: 48, fitH: 112 },
 };
 
 /** Camera distance (cm) while chasing a flicked piece. */

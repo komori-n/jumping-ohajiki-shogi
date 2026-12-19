@@ -30,3 +30,26 @@ describe('CPU planner', () => {
     tw.free();
   });
 });
+
+describe('CPU tactics (つよい)', () => {
+  it('in the endgame it rescues exposed pieces or strikes with the king only', async () => {
+    const { Vector3 } = await import('three');
+    const { BOARD_FRAMES } = await import('../src/world/layout');
+    const tw = TableWorld.create(R);
+    for (let i = 0; i < 90; i++) tw.step();
+    const cpuPieces = tw.pieces.filter((p) => p.owner === CPU && p.kind !== 'K');
+    const pawn = cpuPieces.find((p) => p.kind === 'P')!;
+    const keep = new Set([pawn.id, cpuPieces.find((p) => p.kind === 'R')!.id, cpuPieces.find((p) => p.kind === 'G')!.id]);
+    for (const p of cpuPieces) if (!keep.has(p.id)) tw.removePiece(p.id);
+    tw.body(pawn.id)!.setTranslation(new Vector3(-9, 0.6, 17).applyMatrix4(BOARD_FRAMES[CPU].matrix), true);
+    for (let i = 0; i < 120; i++) tw.step();
+    const snap = tw.snapshot();
+    for (let seed = 100; seed < 104; seed++) {
+      const { shot } = planShot(R, snap, DIFFICULTIES.hard, seed);
+      const piece = tw.pieces[shot!.pieceId];
+      // Attacks use the king; any other piece is moved only to get it away from an edge.
+      if (piece.kind !== 'K') expect(shot!.power).toBeLessThan(0.45);
+    }
+    tw.free();
+  });
+});

@@ -44,6 +44,7 @@ export class Game {
   private readonly particles: Particles;
   private time = 0;
   private matchId = 0;
+  private playerShots = 0;
   private readonly probe: TrajectoryProbe;
 
   constructor(
@@ -65,6 +66,7 @@ export class Game {
     this.dispose();
     this.matchId++;
     this.difficulty = difficulty;
+    this.playerShots = 0;
     this.tw = TableWorld.create(this.R);
     // Let the pieces settle onto the slope before play.
     for (let i = 0; i < 90; i++) this.tw.step();
@@ -116,7 +118,8 @@ export class Game {
     if (side === PLAYER) {
       this.phase = 'aim';
       this.hud.setTurn('あなたの番!', false);
-      this.hud.setHint('ピンクに光る自分の駒を<b>うしろへ引っぱって</b>はなせ!');
+      // The hint covers the player's camp, so show it only until the first shot.
+      this.hud.setHint(this.playerShots === 0 ? 'ピンクに光る自分の駒を<b>うしろへ引っぱって</b>はなせ!' : null);
       this.rig.setView('player');
       this.sfx.turn();
     } else {
@@ -182,8 +185,8 @@ export class Game {
     return this.probe.predict(tw.pieces[pieceId].kind, pos, quat(body.rotation()), side, dir, power);
   }
 
-  aimPower(p: number | null): void {
-    this.hud.setPower(p);
+  aimPower(p: number | null, charging = false): void {
+    this.hud.setPower(p, charging);
   }
 
   fire(pieceId: number, dir: Vector3, power: number): void {
@@ -191,6 +194,7 @@ export class Game {
     if (!tw || (this.phase !== 'aim' && this.phase !== 'cpu')) return;
     this.hud.setPower(null);
     this.hud.setHint(null);
+    if (this.turn === PLAYER) this.playerShots++;
     tw.flick(pieceId, dir, power);
     this.sfx.flick(power);
     const at = tw.position(pieceId)!;

@@ -73,8 +73,9 @@ export class Hud {
     }
   }
 
-  setPower(p: number | null): void {
+  setPower(p: number | null, charging = false): void {
     this.power.classList.toggle('hidden', p === null);
+    this.power.classList.toggle('charging', charging);
     if (p !== null) this.powerFill.style.height = `${Math.round(p * 100)}%`;
   }
 

@@ -25,6 +25,10 @@ import type { PieceMesh } from '../world/models/piece';
 export const FULL_PULL_SCREEN = 0.3;
 /** Length (cm) of the rubber band drawn at full power. */
 const BAND_LENGTH = 12;
+/** A finger within this fraction of the shorter screen side from an edge counts as at the edge. */
+const EDGE_MARGIN = 0.06;
+/** Seconds of holding at the edge to charge from zero to full power. */
+const CHARGE_SECONDS = 1.0;
 const MIN_POWER = 0.04;
 
 export interface AimTarget {
@@ -36,7 +40,8 @@ export interface AimTarget {
 export interface SlingshotHooks {
   /** Pieces that may currently be picked; empty when it is not the player's turn. */
   selectable(): AimTarget[];
-  onAim(power: number): void;
+  /** `charging` is true while the finger rests at a screen edge and power keeps rising. */
+  onAim(power: number, charging: boolean): void;
   onFire(pieceId: number, dir: Vector3, power: number): void;
   onCancel(): void;
   /** Predicted path of a flick (world points; the last one is the touchdown point). */
@@ -67,6 +72,10 @@ export class Slingshot {
   private readonly grab = new Vector2();
   private readonly cancelZone: HTMLElement;
   private overCancel = false;
+  /** Latest finger position (client px) and the virtual offset added while charging at an edge. */
+  private readonly finger = new Vector2();
+  private readonly extra = new Vector2();
+  private charging = false;
 
   private readonly guide = new Group();
   private readonly arrow: Group;
@@ -126,9 +135,65 @@ export class Slingshot {
   }
 
   private setPointer(e: PointerEvent): void {
+    this.setPointerXY(e.clientX, e.clientY);
+  }
+
+  private setPointerXY(x: number, y: number): void {
     const rect = this.dom.getBoundingClientRect();
-    this.ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(this.ndc, this.camera);
+  }
+
+  private fullPullPx(): number {
+    const rect = this.dom.getBoundingClientRect();
+    return FULL_PULL_SCREEN * Math.min(rect.width, rect.height);
+  }
+
+  /** Recomputes aim from the finger position plus the edge-charge offset. */
+  private refresh(): void {
+    if (!this.active) return;
+    const pull = this.finger.clone().sub(this.grab);
+    const len = pull.length();
+    if (len > 1) {
+      // Keep the charge offset aligned with the current pull direction.
+      const dir = pull.divideScalar(len);
+      this.extra.copy(dir.multiplyScalar(Math.max(0, this.extra.dot(dir))));
+    }
+    const x = this.finger.x + this.extra.x;
+    const y = this.finger.y + this.extra.y;
+    this.setPointerXY(x, y);
+    const hit = new Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.plane, hit)) return;
+    const screenDist = Math.hypot(x - this.grab.x, y - this.grab.y);
+    this.updateGuide(hit, screenDist / this.fullPullPx());
+  }
+
+  /**
+   * Per-frame update: while the finger is pressed against a screen edge in the pull direction,
+   * the pull keeps growing as if the finger continued past the edge.
+   */
+  tick(dt: number): void {
+    const wasCharging = this.charging;
+    this.charging = false;
+    if (this.active && !this.overCancel && this.power < 1) {
+      const rect = this.dom.getBoundingClientRect();
+      const margin = EDGE_MARGIN * Math.min(rect.width, rect.height);
+      const pull = this.finger.clone().sub(this.grab);
+      if (pull.length() > 12) {
+        pull.normalize();
+        const atEdge =
+          (pull.x > 0.35 && this.finger.x > rect.right - margin) ||
+          (pull.x < -0.35 && this.finger.x < rect.left + margin) ||
+          (pull.y > 0.35 && this.finger.y > rect.bottom - margin) ||
+          (pull.y < -0.35 && this.finger.y < rect.top + margin);
+        if (atEdge) {
+          this.charging = true;
+          this.extra.addScaledVector(pull, (this.fullPullPx() / CHARGE_SECONDS) * dt);
+          this.refresh();
+        }
+      }
+    }
+    if (wasCharging && !this.charging && this.active) this.hooks.onAim(this.power, false);
   }
 
   private pick(e: PointerEvent): AimTarget | null {
@@ -171,6 +236,9 @@ export class Slingshot {
     const rect = this.dom.getBoundingClientRect();
     this.grab.set(rect.left + (p.x * 0.5 + 0.5) * rect.width, rect.top + (-p.y * 0.5 + 0.5) * rect.height);
     this.overCancel = false;
+    this.finger.set(e.clientX, e.clientY);
+    this.extra.set(0, 0);
+    this.charging = false;
     this.cancelZone.classList.remove('hidden', 'active');
     this.updateGuide(target.mesh.position.clone(), 0);
   };
@@ -183,6 +251,7 @@ export class Slingshot {
   private endAim(): AimTarget | null {
     const target = this.active;
     this.active = null;
+    this.charging = false;
     this.guide.visible = false;
     this.cancelZone.classList.add('hidden');
     this.hooks.setOrbitEnabled(true);
@@ -197,12 +266,8 @@ export class Slingshot {
     }
     this.overCancel = this.isOverCancel(e);
     this.cancelZone.classList.toggle('active', this.overCancel);
-    this.setPointer(e);
-    const hit = new Vector3();
-    if (!this.raycaster.ray.intersectPlane(this.plane, hit)) return;
-    const rect = this.dom.getBoundingClientRect();
-    const screenDist = Math.hypot(e.clientX - this.grab.x, e.clientY - this.grab.y);
-    this.updateGuide(hit, screenDist / (FULL_PULL_SCREEN * Math.min(rect.width, rect.height)));
+    this.finger.set(e.clientX, e.clientY);
+    this.refresh();
   };
 
   private readonly onUp = (e: PointerEvent): void => {
@@ -283,6 +348,6 @@ export class Slingshot {
       this.lastPullSound = now;
       this.sound.pull(this.power);
     }
-    this.hooks.onAim(this.power);
+    this.hooks.onAim(this.power, this.charging);
   }
 }
