@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#2a0845" />
+    <meta name="description" content="将棋盤をジャンプ台にして駒を弾き合う 3D おはじき将棋ゲーム" />
+    <title>ジャンプ台おはじき将棋</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 86,28 96,96 4,96 14,28' fill='%23ffd98a' stroke='%23ff2fa8' stroke-width='6'/%3E%3Ctext x='50' y='78' font-size='48' text-anchor='middle' font-weight='900'%3E王%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage"></div>
+      <div id="fx-layer"></div>
+
+      <div id="hud" class="hidden">
+        <div class="hud-top">
+          <div class="score score-player"><span class="score-label">YOU</span><span id="count-player">20</span></div>
+          <div id="turn-banner" class="turn-banner">あなたの番!</div>
+          <div class="score score-cpu"><span class="score-label">CPU</span><span id="count-cpu">20</span></div>
+        </div>
+        <div class="hud-buttons">
+          <button id="btn-view" class="pill" title="視点を切り替え">🎥 視点</button>
+          <button id="btn-sound" class="pill" title="音のオン/オフ">🔊</button>
+          <button id="btn-retire" class="pill" title="タイトルへ戻る">🏳️</button>
+        </div>
+        <div id="power" class="power hidden">
+          <div class="power-label">POWER</div>
+          <div class="power-track"><div id="power-fill" class="power-fill"></div></div>
+        </div>
+        <div id="thinking" class="thinking hidden">CPU 思考中<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
+        <div id="hint" class="hint">ピンクに光る自分の駒を<b>うしろへ引っぱって</b>はなせ!</div>
+      </div>
+
+      <div id="title" class="overlay">
+        <div class="title-card">
+          <h1 class="logo">
+            <span class="logo-sub">ジャンプ台</span>
+            <span class="logo-main">おはじき将棋</span>
+          </h1>
+          <p class="tagline">盤がジャンプ台!! 駒を弾いて <b>相手の王将</b> を落とせ!</p>
+          <div class="difficulty">
+            <button class="big-btn diff-easy" data-difficulty="easy">よわい</button>
+            <button class="big-btn diff-normal" data-difficulty="normal">ふつう</button>
+            <button class="big-btn diff-hard" data-difficulty="hard">つよい</button>
+          </div>
+          <ul class="rules">
+            <li>自分の駒をドラッグで<b>引っぱって</b>はなすと弾ける</li>
+            <li>坂をかけ上がってジャンプ! 相手の盤へ突っこめ</li>
+            <li>駒が<b>裏返ったら相手の駒</b>に寝返る</li>
+            <li>相手の王将を<b>落とす</b>か<b>裏返せば</b>勝ち!</li>
+          </ul>
+          <p id="loading" class="loading">ロード中...</p>
+          <p class="credits"><a href="licenses/NOTICE.txt" target="_blank" rel="noopener">License / Credits</a></p>
+        </div>
+      </div>
+
+      <div id="result" class="overlay hidden">
+        <div class="result-card">
+          <div id="result-text" class="result-text">WIN!!</div>
+          <div id="result-sub" class="result-sub"></div>
+          <div class="result-buttons">
+            <button id="btn-again" class="big-btn diff-normal">もう一回!</button>
+            <button id="btn-title" class="big-btn diff-easy">タイトルへ</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

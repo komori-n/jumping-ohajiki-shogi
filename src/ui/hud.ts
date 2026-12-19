@@ -1,0 +1,110 @@
+import type { DifficultyKey } from '../ai/planner';
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} is missing`);
+  return el;
+}
+
+export type ResultKind = 'win' | 'lose' | 'draw';
+
+/** Thin wrapper around the static DOM in index.html. */
+export class Hud {
+  private readonly hud = $('hud');
+  private readonly title = $('title');
+  private readonly result = $('result');
+  private readonly banner = $('turn-banner');
+  private readonly power = $('power');
+  private readonly powerFill = $('power-fill');
+  private readonly thinkingEl = $('thinking');
+  private readonly hint = $('hint');
+  private readonly counts = [$('count-player'), $('count-cpu')];
+  private readonly soundBtn = $('btn-sound');
+
+  onStart: (d: DifficultyKey) => void = () => {};
+  onAgain: () => void = () => {};
+  onTitle: () => void = () => {};
+  onView: () => void = () => {};
+  onSound: () => void = () => {};
+
+  constructor() {
+    this.title.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach((b) => {
+      b.disabled = true;
+      b.addEventListener('click', () => this.onStart(b.dataset.difficulty as DifficultyKey));
+    });
+    $('btn-again').addEventListener('click', () => this.onAgain());
+    $('btn-title').addEventListener('click', () => this.onTitle());
+    $('btn-retire').addEventListener('click', () => this.onTitle());
+    $('btn-view').addEventListener('click', () => this.onView());
+    this.soundBtn.addEventListener('click', () => this.onSound());
+  }
+
+  ready(): void {
+    $('loading').classList.add('hidden');
+    this.title.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach((b) => (b.disabled = false));
+  }
+
+  showTitle(): void {
+    this.title.classList.remove('hidden');
+    this.result.classList.add('hidden');
+    this.hud.classList.add('hidden');
+  }
+
+  showGame(): void {
+    this.title.classList.add('hidden');
+    this.result.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+  }
+
+  setTurn(text: string, cpu: boolean): void {
+    this.banner.textContent = text;
+    this.banner.classList.toggle('cpu', cpu);
+    this.banner.classList.remove('pop');
+    void this.banner.offsetWidth;
+    this.banner.classList.add('pop');
+  }
+
+  setHint(text: string | null): void {
+    if (text === null) {
+      this.hint.classList.add('hidden');
+    } else {
+      this.hint.innerHTML = text;
+      this.hint.classList.remove('hidden');
+    }
+  }
+
+  setPower(p: number | null): void {
+    this.power.classList.toggle('hidden', p === null);
+    if (p !== null) this.powerFill.style.height = `${Math.round(p * 100)}%`;
+  }
+
+  thinking(on: boolean): void {
+    this.thinkingEl.classList.toggle('hidden', !on);
+  }
+
+  setCounts(player: number, cpu: number): void {
+    [player, cpu].forEach((n, i) => {
+      const el = this.counts[i];
+      if (el.textContent !== String(n)) {
+        el.textContent = String(n);
+        el.classList.remove('bump');
+        void el.offsetWidth;
+        el.classList.add('bump');
+      }
+    });
+  }
+
+  setMuted(m: boolean): void {
+    this.soundBtn.textContent = m ? '🔇' : '🔊';
+  }
+
+  showResult(kind: ResultKind, sub: string): void {
+    const text = $('result-text');
+    text.className = `result-text ${kind}`;
+    text.textContent = kind === 'win' ? 'WIN!!' : kind === 'lose' ? 'LOSE...' : 'DRAW!';
+    $('result-sub').textContent = sub;
+    this.result.classList.remove('hidden');
+    this.setPower(null);
+    this.thinking(false);
+  }
+}

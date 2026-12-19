@@ -1,0 +1,150 @@
+import {
+  BufferGeometry,
+  Color,
+  Float32BufferAttribute,
+  Mesh,
+  MeshStandardMaterial,
+  type Texture,
+} from 'three';
+import { PIECE_SPECS, frontLabel, type PieceKind } from '../../game/pieces';
+import type { Side } from '../layout';
+import { pieceOutline } from '../pieceShape';
+import { pieceFaceTexture } from '../textures';
+
+export const OWNER_COLORS: Record<Side, Color> = {
+  0: new Color('#ff2fa8'),
+  1: new Color('#19e6ff'),
+};
+
+const geometryCache = new Map<PieceKind, BufferGeometry>();
+const textureCache = new Map<string, Texture>();
+
+function faceTexture(label: string, promoted: boolean): Texture {
+  const key = `${label}/${promoted}`;
+  let t = textureCache.get(key);
+  if (!t) {
+    t = pieceFaceTexture(label, promoted, key.length * 977 + label.charCodeAt(0));
+    textureCache.set(key, t);
+  }
+  return t;
+}
+
+/** Prism geometry with groups: 0 = sides, 1 = top (front face), 2 = bottom (back face). */
+export function pieceGeometry(kind: PieceKind): BufferGeometry {
+  const cached = geometryCache.get(kind);
+  if (cached) return cached;
+  const spec = PIECE_SPECS[kind];
+  const outline = pieceOutline(spec);
+  const half = spec.thickness / 2;
+  const w = spec.width;
+  const l = spec.length;
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uv: number[] = [];
+  const geo = new BufferGeometry();
+  let start = 0;
+  const n = outline.length;
+  // Sides.
+  for (let i = 0; i < n; i++) {
+    const a = outline[i];
+    const b = outline[(i + 1) % n];
+    // Outward normal for a CCW (seen from +y) loop in the xz plane.
+    const ex = b.x - a.x;
+    const ez = b.z - a.z;
+    const len = Math.hypot(ex, ez);
+    const nx = -ez / len;
+    const nz = ex / len;
+    const quad = [
+      [a.x, half, a.z, 0, 1],
+      [a.x, -half, a.z, 0, 0],
+      [b.x, -half, b.z, 1, 0],
+      [a.x, half, a.z, 0, 1],
+      [b.x, -half, b.z, 1, 0],
+      [b.x, half, b.z, 1, 1],
+    ];
+    for (const [x, y, z, u, v] of quad) {
+      pos.push(x, y, z);
+      nrm.push(nx, 0, nz);
+      uv.push(u, v);
+    }
+  }
+  geo.addGroup(start, n * 6, 0);
+  start = n * 6;
+  // Top and bottom faces (fan from vertex 0; the pentagon is convex).
+  for (const [y, sign, group] of [
+    [half, 1, 1],
+    [-half, -1, 2],
+  ] as const) {
+    let count = 0;
+    for (let i = 1; i < n - 1; i++) {
+      const tri = sign > 0 ? [0, i, i + 1] : [0, i + 1, i];
+      for (const k of tri) {
+        const p = outline[k];
+        pos.push(p.x, y, p.z);
+        nrm.push(0, sign, 0);
+        const u = sign > 0 ? (p.x + w / 2) / w : (w / 2 - p.x) / w;
+        uv.push(u, (l / 2 - p.z) / l);
+        count++;
+      }
+    }
+    geo.addGroup(start, count, group);
+    start += count;
+  }
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  geometryCache.set(kind, geo);
+  return geo;
+}
+
+export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
+  readonly pieceId: number;
+  private readonly sideMat: MeshStandardMaterial;
+  private readonly faceMats: MeshStandardMaterial[];
+  private glow = 0;
+
+  constructor(pieceId: number, kind: PieceKind, initialOwner: Side) {
+    const spec = PIECE_SPECS[kind];
+    const sideMat = new MeshStandardMaterial({
+      color: OWNER_COLORS[initialOwner].clone().multiplyScalar(0.6),
+      roughness: 0.4,
+      emissive: OWNER_COLORS[initialOwner].clone(),
+      emissiveIntensity: 0.9,
+    });
+    const top = new MeshStandardMaterial({
+      map: faceTexture(frontLabel(kind, initialOwner), false),
+      roughness: 0.45,
+      emissive: new Color('#000000'),
+    });
+    const bottom = new MeshStandardMaterial({
+      map: faceTexture(spec.back, true),
+      roughness: 0.45,
+      emissive: new Color('#000000'),
+    });
+    super(pieceGeometry(kind), [sideMat, top, bottom]);
+    this.pieceId = pieceId;
+    this.sideMat = sideMat;
+    this.faceMats = [top, bottom];
+    this.castShadow = true;
+    this.receiveShadow = true;
+  }
+
+  setOwner(owner: Side): void {
+    this.sideMat.emissive.copy(OWNER_COLORS[owner]);
+    this.sideMat.color.copy(OWNER_COLORS[owner]).multiplyScalar(0.6);
+  }
+
+  /** 0..1 highlight for selectable / selected pieces. */
+  setHighlight(level: number): void {
+    this.glow = level;
+    for (const m of this.faceMats) {
+      m.emissive.setRGB(level * 0.35, level * 0.3, level * 0.1);
+    }
+    this.sideMat.emissiveIntensity = 0.9 + level * 2.5;
+  }
+
+  get highlight(): number {
+    return this.glow;
+  }
+}
