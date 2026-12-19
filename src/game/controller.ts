@@ -1,6 +1,6 @@
 import { Group, Vector3 } from 'three';
 import { CpuPlayer } from '../ai/cpu';
-import { flickablePieces, shotDirection, type DifficultyKey } from '../ai/planner';
+import { DIFFICULTIES, flickablePieces, shotDirection, type DifficultyKey } from '../ai/planner';
 import type { Sfx } from '../fx/audio';
 import type { CameraRig } from '../fx/cameraRig';
 import { Particles, RAINBOW } from '../fx/particles';
@@ -30,6 +30,13 @@ interface ShotState {
   settledFor: number;
 }
 
+/** Who plays the far side, and who moves first. */
+export interface MatchConfig {
+  /** A CPU difficulty, or 'human' for two players sharing one screen. */
+  opponent: DifficultyKey | 'human';
+  first: Side;
+}
+
 /** Orchestrates turns, physics, rendering sync and effects for one match. */
 export class Game {
   private tw: TableWorld | null = null;
@@ -39,7 +46,7 @@ export class Game {
   private turn: Side = PLAYER;
   private shot: ShotState | null = null;
   private cpu: CpuPlayer | null = null;
-  private difficulty: DifficultyKey = 'normal';
+  private config: MatchConfig = { opponent: 'normal', first: PLAYER };
   private accumulator = 0;
   private timeScale = 1;
   private slowTimer = 0;
@@ -47,7 +54,8 @@ export class Game {
   private readonly particles: Particles;
   private time = 0;
   private matchId = 0;
-  private playerShots = 0;
+  /** Shots fired by each side this match (the drag hint shows before a side's first). */
+  private shots = [0, 0];
   private readonly probe: TrajectoryProbe;
 
   constructor(
@@ -65,11 +73,11 @@ export class Game {
 
   // ----- Match lifecycle -----
 
-  start(difficulty: DifficultyKey): void {
+  start(config: MatchConfig): void {
     this.dispose();
     this.matchId++;
-    this.difficulty = difficulty;
-    this.playerShots = 0;
+    this.config = config;
+    this.shots = [0, 0];
     this.tw = TableWorld.create(this.R);
     // Let the pieces settle onto the slope before play.
     for (let i = 0; i < 90; i++) this.tw.step();
@@ -77,11 +85,12 @@ export class Game {
     this.pieceGroup.add(...this.meshes);
     for (const m of this.meshes) if (m.crown) this.pieceGroup.add(m.crown);
     this.syncMeshes();
-    this.cpu = new CpuPlayer(difficulty);
+    this.cpu = config.opponent === 'human' ? null : new CpuPlayer(config.opponent);
     this.hud.showGame();
+    this.hud.setLabels(this.versus ? ['1P', '2P'] : ['YOU', 'CPU']);
     this.rig.setView('player');
     this.updateCounts();
-    this.beginTurn(PLAYER);
+    this.beginTurn(config.first);
   }
 
   /** Builds a static table with pieces for the title screen background. */
@@ -95,8 +104,17 @@ export class Game {
     this.phase = 'idle';
   }
 
-  get currentDifficulty(): DifficultyKey {
-    return this.difficulty;
+  get currentConfig(): MatchConfig {
+    return this.config;
+  }
+
+  /** Two players on one screen. */
+  private get versus(): boolean {
+    return this.config.opponent === 'human';
+  }
+
+  private isHuman(side: Side): boolean {
+    return side === PLAYER || this.versus;
   }
 
   dispose(): void {
@@ -121,12 +139,13 @@ export class Game {
   private beginTurn(side: Side): void {
     this.turn = side;
     this.shot = null;
-    if (side === PLAYER) {
+    if (this.isHuman(side)) {
       this.phase = 'aim';
-      this.hud.setTurn('あなたの番!', false);
-      // The hint covers the player's camp, so show it only until the first shot.
-      this.hud.setHint(this.playerShots === 0 ? 'ピンクに光る自分の駒を<b>うしろへ引っぱって</b>はなせ!' : null);
-      this.rig.setView('player');
+      const color = side === PLAYER ? 'ピンク' : '水色';
+      this.hud.setTurn(this.versus ? `${side === PLAYER ? '1P' : '2P'}(${color})の番!` : 'あなたの番!', side !== PLAYER);
+      // The hint covers the camp, so show it only until that side's first shot.
+      this.hud.setHint(this.shots[side] === 0 ? `${color}に光る自分の駒を<b>うしろへ引っぱって</b>はなせ!` : null);
+      this.rig.setView(side === PLAYER ? 'player' : 'enemy');
       this.sfx.turn();
     } else {
       this.phase = 'cpu';
@@ -178,7 +197,7 @@ export class Game {
   selectable(): AimTarget[] {
     if (this.phase !== 'aim' || !this.tw) return [];
     const tw = this.tw;
-    return flickablePieces(tw, PLAYER).map((id) => ({
+    return flickablePieces(tw, this.turn).map((id) => ({
       pieceId: id,
       mesh: this.meshes[id],
       side: boardUnder(tw.position(id)!) as Side,
@@ -204,7 +223,7 @@ export class Game {
     if (!tw || (this.phase !== 'aim' && this.phase !== 'cpu')) return;
     this.hud.setPower(null);
     this.hud.setHint(null);
-    if (this.turn === PLAYER) this.playerShots++;
+    this.shots[this.turn]++;
     tw.flick(pieceId, dir, power);
     this.sfx.flick(power);
     const at = tw.position(pieceId)!;
@@ -330,11 +349,11 @@ export class Game {
     if (piece.kind === 'K') {
       this.popups.show(owner === PLAYER ? '王将 ダウン!' : '玉将 ダウン!', 'info', at);
     } else if (tw.remaining()[owner] === 0) {
-      this.popups.show(owner === PLAYER ? '全滅…!!' : 'ラスト撃破!!', 'danger', at);
+      this.popups.show(owner === PLAYER && !this.versus ? '全滅…!!' : 'ラスト撃破!!', 'danger', at);
       this.popups.flash('#ffe600');
       this.dramaticMoment(at);
     } else {
-      this.popups.show(owner === PLAYER ? 'やられた!' : 'KNOCK OUT!', 'ko', at);
+      this.popups.show(owner === PLAYER && !this.versus ? 'やられた!' : 'KNOCK OUT!', 'ko', at);
     }
     this.updateCounts();
   }
@@ -399,11 +418,15 @@ export class Game {
     const match = this.matchId;
     if (outcome.kind === 'draw') {
       this.sfx.draw();
-      this.hud.showResult('draw', '両者同時に全滅…!', `CPU(${this.difficultyLabel()})と相打ちで引き分け!`);
+      this.hud.showResult('draw', '両者同時に全滅…!', this.versus ? 'ふたりで対戦して相打ちで引き分け!' : `CPU(${this.difficultyLabel()})と相打ちで引き分け!`);
       return;
     }
-    const won = outcome.winner === PLAYER;
-    this.hud.showResult(
+    // Two players: whoever won gets the winner's screen.
+    const won = this.versus || outcome.winner === PLAYER;
+    if (this.versus) {
+      const who = outcome.winner === PLAYER ? '1P(ピンク)' : '2P(水色)';
+      this.hud.showResult('win', `${who}の勝ち!`, `ふたりで対戦して${who}が勝った!🎉`);
+    } else this.hud.showResult(
       won ? 'win' : 'lose',
       won ? `CPU(${this.difficultyLabel()})をやっつけた!` : 'つぎこそ全部落としてやれ!',
       won
@@ -427,7 +450,8 @@ export class Game {
   }
 
   private difficultyLabel(): string {
-    return { easy: 'よわい', normal: 'ふつう', hard: 'つよい' }[this.difficulty];
+    const o = this.config.opponent;
+    return o === 'human' ? 'ふたりで' : DIFFICULTIES[o].label;
   }
 
   private updateCounts(): void {

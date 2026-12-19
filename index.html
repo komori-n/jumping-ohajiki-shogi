@@ -16,9 +16,9 @@
 
       <div id="hud" class="hidden">
         <div class="hud-top">
-          <div class="score score-player"><span class="score-label">YOU のこり</span><span id="count-player">19</span></div>
+          <div class="score score-player"><span id="label-player" class="score-label">YOU のこり</span><span id="count-player">19</span></div>
           <div id="turn-banner" class="turn-banner">あなたの番!</div>
-          <div class="score score-cpu"><span class="score-label">CPU のこり</span><span id="count-cpu">19</span></div>
+          <div class="score score-cpu"><span id="label-cpu" class="score-label">CPU のこり</span><span id="count-cpu">19</span></div>
         </div>
         <div class="hud-buttons">
           <button id="btn-sound" class="pill" title="音のオン/オフ">🔊</button>
@@ -40,10 +40,15 @@
             <span class="logo-main">おはじき将棋</span>
           </h1>
           <p class="tagline">盤がジャンプ台!! 駒を弾いて <b>相手の駒</b> をぜんぶ落とせ!</p>
+          <div class="order" role="group" aria-label="手番">
+            <button class="order-btn" data-first="0">先手</button>
+            <button class="order-btn" data-first="1">後手</button>
+          </div>
           <div class="difficulty">
             <button class="big-btn diff-easy" data-difficulty="easy">よわい</button>
             <button class="big-btn diff-normal" data-difficulty="normal">ふつう</button>
             <button class="big-btn diff-hard" data-difficulty="hard">つよい</button>
+            <button class="big-btn diff-versus" data-difficulty="human">ふたりで</button>
           </div>
           <ul class="rules">
             <li>自分の駒をドラッグで<b>引っぱって</b>はなすと弾ける</li>

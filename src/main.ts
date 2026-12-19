@@ -54,11 +54,11 @@ async function main(): Promise<void> {
   rig.controls.addEventListener('start', () => rig.cancelAuto());
   window.addEventListener('resize', () => rig.setView(rig.view));
 
-  hud.onStart = (d) => {
+  hud.onStart = (opponent, first) => {
     sfx.unlock();
-    game.start(d);
+    game.start({ opponent, first });
   };
-  hud.onAgain = () => game.start(game.currentDifficulty);
+  hud.onAgain = () => game.start(game.currentConfig);
   hud.onTitle = () => {
     game.showcase();
     hud.showTitle();

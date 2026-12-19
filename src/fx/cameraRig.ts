@@ -1,7 +1,7 @@
 import { MOUSE, TOUCH, Vector3, type PerspectiveCamera } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-export type ViewName = 'player' | 'side';
+export type ViewName = 'player' | 'side' | 'enemy';
 
 interface ViewSpec {
   /** Direction from the target toward the camera. */
@@ -15,6 +15,8 @@ interface ViewSpec {
 const VIEWS: Record<ViewName, ViewSpec> = {
   player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 8), fitW: 48, fitH: 112 },
   side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 18, 0), fitW: 125, fitH: 70 },
+  /** The far side's own view, for the second player in a two-player match. */
+  enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -8), fitW: 48, fitH: 112 },
 };
 
 /** Camera distance (cm) while chasing a flicked piece. */

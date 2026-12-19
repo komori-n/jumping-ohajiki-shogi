@@ -1,4 +1,5 @@
 import type { DifficultyKey } from '../ai/planner';
+import { CPU, PLAYER, type Side } from '../world/layout';
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -11,6 +12,25 @@ const HASHTAG = 'ジャンプ台おはじき将棋';
 /** The game's address without query or hash. */
 function pageUrl(): string {
   return location.origin + location.pathname;
+}
+
+const FIRST_KEY = 'ohajiki-first';
+
+/** Who moves first, remembered between visits. */
+function loadFirst(): Side {
+  try {
+    return localStorage.getItem(FIRST_KEY) === String(CPU) ? CPU : PLAYER;
+  } catch {
+    return PLAYER;
+  }
+}
+
+function saveFirst(first: Side): void {
+  try {
+    localStorage.setItem(FIRST_KEY, String(first));
+  } catch {
+    // Storage may be unavailable (private mode); the choice just is not remembered.
+  }
 }
 
 export type ResultKind = 'win' | 'lose' | 'draw';
@@ -30,7 +50,8 @@ export class Hud {
   private readonly soundBtn = $('btn-sound');
   private brag = '';
 
-  onStart: (d: DifficultyKey) => void = () => {};
+  onStart: (opponent: DifficultyKey | 'human', first: Side) => void = () => {};
+  private first: Side = loadFirst();
   onAgain: () => void = () => {};
   onTitle: () => void = () => {};
   onSound: () => void = () => {};
@@ -38,8 +59,18 @@ export class Hud {
   constructor() {
     this.title.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach((b) => {
       b.disabled = true;
-      b.addEventListener('click', () => this.onStart(b.dataset.difficulty as DifficultyKey));
+      b.addEventListener('click', () => this.onStart(b.dataset.difficulty as DifficultyKey | 'human', this.first));
     });
+    const orderButtons = this.title.querySelectorAll<HTMLButtonElement>('[data-first]');
+    const showOrder = () => orderButtons.forEach((b) => b.classList.toggle('selected', Number(b.dataset.first) === this.first));
+    orderButtons.forEach((b) =>
+      b.addEventListener('click', () => {
+        this.first = Number(b.dataset.first) === CPU ? CPU : PLAYER;
+        saveFirst(this.first);
+        showOrder();
+      }),
+    );
+    showOrder();
     $('btn-again').addEventListener('click', () => this.onAgain());
     $('btn-title').addEventListener('click', () => this.onTitle());
     const result = () => `ジャンプ台おはじき将棋で${this.brag}`;
@@ -95,6 +126,12 @@ export class Hud {
 
   thinking(on: boolean): void {
     this.thinkingEl.classList.toggle('hidden', !on);
+  }
+
+  /** Score labels: "YOU"/"CPU", or "1P"/"2P" in a two-player match. */
+  setLabels([near, far]: [string, string]): void {
+    $('label-player').textContent = `${near} のこり`;
+    $('label-cpu').textContent = `${far} のこり`;
   }
 
   setCounts(player: number, cpu: number): void {
