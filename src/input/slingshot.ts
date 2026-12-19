@@ -87,6 +87,8 @@ export class Slingshot {
   private readonly real = new Vector2();
   /** The current drag uses a mouse: no edge charge (the pointer may leave the window). */
   private mouse = false;
+  /** Pointer lock is active (mouse drags): movement is unbounded by the screen edges. */
+  private locked = false;
   private readonly extra = new Vector2();
   private charging = false;
 
@@ -132,7 +134,9 @@ export class Slingshot {
     this.guide.add(this.arrow, this.band, this.landing);
     this.cancelZone = document.createElement('div');
     this.cancelZone.className = 'cancel-zone hidden';
-    this.cancelZone.innerHTML = '<span class="cz-mark">✕</span><span class="cz-long"> ここで離すと</span><span>キャンセル</span>';
+    this.cancelZone.innerHTML =
+      '<span class="cz-mark">✕</span><span class="cz-touch"><span class="cz-long"> ここで離すと</span><span>キャンセル</span></span>' +
+      '<span class="cz-mouse"> 右クリック / Esc でキャンセル</span>';
     document.body.appendChild(this.cancelZone);
     this.guide.visible = false;
     scene.add(this.guide);
@@ -142,6 +146,10 @@ export class Slingshot {
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', this.onCancel);
     window.addEventListener('wheel', this.onWheel, { passive: false });
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    dom.addEventListener('contextmenu', (e) => {
+      if (this.active) e.preventDefault();
+    });
   }
 
   get aiming(): boolean {
@@ -158,6 +166,12 @@ export class Slingshot {
     this.raycaster.setFromCamera(this.ndc, this.camera);
   }
 
+  private screenOf(world: Vector3): Vector2 {
+    const p = world.clone().project(this.camera);
+    const rect = this.dom.getBoundingClientRect();
+    return new Vector2(rect.left + (p.x * 0.5 + 0.5) * rect.width, rect.top + (-p.y * 0.5 + 0.5) * rect.height);
+  }
+
   private fullPullPx(): number {
     const rect = this.dom.getBoundingClientRect();
     return (this.mouse ? FULL_PULL_MOUSE : FULL_PULL_SCREEN) * Math.min(rect.width, rect.height);
@@ -166,6 +180,8 @@ export class Slingshot {
   /** Recomputes aim from the finger position plus the edge-charge offset. */
   private refresh(): void {
     if (!this.active) return;
+    // The camera may move while aiming: keep the grab point on the piece.
+    this.grab.copy(this.screenOf(this.active.mesh.position));
     const pull = this.finger.clone().sub(this.touch);
     const len = pull.length();
     if (len > 1) {
@@ -188,6 +204,8 @@ export class Slingshot {
    * the pull keeps growing as if the finger continued past the edge.
    */
   tick(dt: number): void {
+    // Follow camera motion (e.g. the aim nudge) while the pointer rests.
+    if (this.active) this.refresh();
     const wasCharging = this.charging;
     this.charging = false;
     if (this.active && !this.mouse && !this.overCancel && this.power < 1) {
@@ -235,6 +253,11 @@ export class Slingshot {
   }
 
   private readonly onDown = (e: PointerEvent): void => {
+    if (this.active && e.pointerType === 'mouse' && e.button === 2) {
+      e.preventDefault();
+      this.onCancel();
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const target = this.pick(e);
     if (!target) return;
@@ -247,26 +270,33 @@ export class Slingshot {
     this.path = [];
     this.lastPredict = 0;
     this.guide.visible = true;
-    const p = target.mesh.position.clone().project(this.camera);
-    const rect = this.dom.getBoundingClientRect();
-    this.grab.set(rect.left + (p.x * 0.5 + 0.5) * rect.width, rect.top + (-p.y * 0.5 + 0.5) * rect.height);
+    this.grab.copy(this.screenOf(target.mesh.position));
     this.overCancel = false;
     this.finger.set(e.clientX, e.clientY);
     this.real.set(e.clientX, e.clientY);
     this.touch.set(e.clientX, e.clientY);
     this.mouse = e.pointerType === 'mouse';
-    try {
-      this.dom.setPointerCapture(e.pointerId);
-    } catch {
-      // Capture is best effort; window listeners still track the drag.
+    if (this.mouse) {
+      // Pointer lock: the hidden pointer keeps reporting movement past the screen edge, so
+      // any pull length is reachable. Falls back to plain tracking if refused.
+      const request = this.dom.requestPointerLock?.() as Promise<void> | undefined;
+      request?.catch?.(() => undefined);
+    } else {
+      try {
+        this.dom.setPointerCapture(e.pointerId);
+      } catch {
+        // Capture is best effort; window listeners still track the drag.
+      }
     }
     this.extra.set(0, 0);
     this.charging = false;
     this.cancelZone.classList.remove('hidden', 'active');
+    this.cancelZone.classList.toggle('mouse', this.mouse);
     this.updateGuide(target.mesh.position.clone(), 0);
   };
 
   private isOverCancel(e: PointerEvent): boolean {
+    if (this.locked) return false;
     const r = this.cancelZone.getBoundingClientRect();
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   }
@@ -278,6 +308,10 @@ export class Slingshot {
     this.guide.visible = false;
     this.cancelZone.classList.add('hidden');
     this.hooks.setOrbitEnabled(true);
+    if (this.locked || document.pointerLockElement === this.dom) {
+      this.locked = false;
+      document.exitPointerLock();
+    }
     target?.mesh.setHighlight(0);
     return target;
   }
@@ -290,9 +324,11 @@ export class Slingshot {
     this.overCancel = this.isOverCancel(e);
     this.cancelZone.classList.toggle('active', this.overCancel);
     const gain = e.shiftKey ? SHIFT_GAIN : 1;
-    this.finger.x += (e.clientX - this.real.x) * gain;
-    this.finger.y += (e.clientY - this.real.y) * gain;
-    this.real.set(e.clientX, e.clientY);
+    const dx = this.locked ? e.movementX : e.clientX - this.real.x;
+    const dy = this.locked ? e.movementY : e.clientY - this.real.y;
+    this.finger.x += dx * gain;
+    this.finger.y += dy * gain;
+    if (!this.locked) this.real.set(e.clientX, e.clientY);
     this.refresh();
   };
 
@@ -318,6 +354,18 @@ export class Slingshot {
     // Never shrink the pull below zero: at most remove what is there.
     this.extra.addScaledVector(pull.divideScalar(len), Math.max(step, -len));
     this.refresh();
+  };
+
+  /** Losing the lock mid-aim (Esc) cancels the shot. */
+  private readonly onLockChange = (): void => {
+    if (document.pointerLockElement === this.dom) {
+      this.locked = !!this.active;
+      if (!this.active) document.exitPointerLock();
+      return;
+    }
+    const was = this.locked;
+    this.locked = false;
+    if (was && this.active) this.onCancel();
   };
 
   private readonly onCancel = (): void => {

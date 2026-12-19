@@ -132,6 +132,40 @@ function aimPower(
   return (lo + hi) / 2;
 }
 
+/** Smallest power (by the probe) at which the piece touches down on the `target` board. */
+function minCrossingPower(tw: TableWorld, probe: TrajectoryProbe, pieceId: number, angle: number, target: Side): number | null {
+  const body = tw.body(pieceId);
+  if (!body) return null;
+  const pos = vec(body.translation());
+  const side = boardUnder(pos);
+  if (side === null) return null;
+  const dir = surfaceDirection(side, angle);
+  const rot = quat(body.rotation());
+  const kind = tw.pieces[pieceId].kind;
+  const lands = (power: number) => {
+    const path = probe.predict(kind, pos, rot, side, dir, power);
+    return boardUnder(path[path.length - 1]) === target;
+  };
+  // Landing happens in a window of powers (stronger jumps overshoot the board): find the
+  // first landing power on a coarse scan, then refine below it.
+  let lo = 0.3;
+  let hi = -1;
+  for (let p = 0.35; p <= 0.9; p += 0.05) {
+    if (lands(p)) {
+      hi = p;
+      break;
+    }
+    lo = p;
+  }
+  if (hi < 0) return null;
+  for (let i = 0; i < 6; i++) {
+    const mid = (lo + hi) / 2;
+    if (lands(mid)) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
 /** Board-local position of a piece, or null when it is not on a board. */
 function localOn(tw: TableWorld, id: number): { side: Side; l: Vector3 } | null {
   const pos = tw.position(id);
@@ -259,13 +293,17 @@ function generateCandidates(
   if (onEnemy.some((id) => id !== king) && enemyTargets.length > 0) weights.push(['slide', 0.25]);
   if (kingOnOwn && enemyTargets.length > 0) weights.push(['kingJump', blockers.length > 0 ? 0.2 : 0.45]);
   // Land the king softly in the top of the enemy board, above their pieces, to sweep next turn.
-  if (kingOnOwn && enemyTargets.length > 0) weights.push(['perch', blockers.length > 0 ? 0.08 : 0.2]);
+  const race = tw.remaining()[enemy] <= 3;
+  // Pieces in the top rows of the enemy board cannot be hit by a jump (it flies over them):
+  // perch first, sweep next turn. In the endgame race other pieces may perch too.
+  const topTargets = enemyTargets.filter((id) => localOn(tw, id)!.l.z < -6).length;
+  const perchWeight = (blockers.length > 0 ? 0.08 : 0.2) + (topTargets / Math.max(1, enemyTargets.length)) * 0.3;
+  if ((kingOnOwn || (race && shooters.length > 0)) && enemyTargets.length > 0) weights.push(['perch', perchWeight]);
   // Opening book: with the army intact, jump the piece in front of the king first.
   const book = remaining === 19 && openers === lane?.straight;
   if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book ? 1.2 : 0.25]);
   const kingIntrudes = intruders.some((id) => tw.pieces[id].kind === 'K');
   // Endgame race: with the enemy nearly wiped out, tempo spent on defense is mostly wasted.
-  const race = tw.remaining()[enemy] <= 3;
   if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.2 : 0.4) : 0.15]);
   if (exposed.length > 0) weights.push(['retreat', (0.08 + 0.4 * guard) * (race ? 0.35 : 1)]);
   if (shooters.length > 0 && enemyTargets.length > 0) weights.push(['jump', 0.1]);
@@ -304,15 +342,21 @@ function generateCandidates(
       const pieceId = category === 'kingJump' ? king! : category === 'opener' ? pick(book || rand() < 0.75 ? openers : blockers) : pick(shooters);
       const t = target()!;
       const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.08;
-      const power = aimPower(tw, probe, pieceId, angle, t, 1 + rand() * 7) ?? 0.65;
+      // Usually touch down just short of the target and slide into it; pieces in the top rows
+      // (where a jump arrives) are better hit in passing by aiming a little past them.
+      const tl = toLocal(BOARD_FRAMES[enemy], t);
+      const shortBy = tl.z < -6 && rand() < 0.6 ? -1 - rand() * 4 : 1 + rand() * 7;
+      const power = aimPower(tw, probe, pieceId, angle, t, shortBy) ?? 0.65;
       shots.push({ pieceId, angle, power });
       continue;
     }
     if (category === 'perch') {
-      const goal = boardPoint(enemy, (rand() - 0.5) * 18, -14 + rand() * 10);
-      const angle = (angleToward(tw, king!, goal) ?? 0) + (rand() - 0.5) * 0.04;
-      const power = aimPower(tw, probe, king!, angle, goal, 0) ?? 0.65;
-      shots.push({ pieceId: king!, angle, power });
+      // Only a jump that barely clears the gap lands softly enough to stay on the slope.
+      const pieceId = kingOnOwn && (rand() < 0.7 || shooters.length === 0) ? king! : pick(shooters);
+      const goal = boardPoint(enemy, (rand() - 0.5) * 22, -10);
+      const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.04;
+      const min = minCrossingPower(tw, probe, pieceId, angle, enemy);
+      shots.push({ pieceId, angle, power: min === null ? 0.62 : min + rand() * 0.015 });
       continue;
     }
     if (category === 'evict') {

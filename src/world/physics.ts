@@ -35,7 +35,7 @@ export const PHYSICS = {
   maxFlickSpeed: 450,
   /** Fraction of the top speed even the lightest flick gets, so a tap reaches a neighbour. */
   minFlickFraction: 0.08,
-  softCcdPrediction: 2,
+  softCcdPrediction: 6,
   /** Pieces whose center drops below this height have hit the floor. */
   floorHitY: FLOOR_Y + 2.2,
   farLimit: 400,

@@ -627,6 +627,15 @@ button {
   transition: transform 0.12s, background 0.12s;
 }
 
+.cancel-zone .cz-mouse,
+.cancel-zone.mouse .cz-touch {
+  display: none;
+}
+
+.cancel-zone.mouse .cz-mouse {
+  display: inline;
+}
+
 .cancel-zone.active {
   transform: translateX(-50%) scale(1.15);
   background: rgba(255, 40, 80, 0.85);

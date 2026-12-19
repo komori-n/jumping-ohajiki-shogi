@@ -126,3 +126,64 @@ describe('trajectory guide', () => {
     tw.free();
   });
 });
+
+describe('collisions', () => {
+  // Places a lone shooter and target side by side (with yaw) on the player's board.
+  const pair = async (shooter: 'K' | 'P', target: 'K' | 'P', gap: number, yawS: number, yawT: number, z: number) => {
+    const { Quaternion, Vector3 } = await import('three');
+    const { PIECE_SPECS } = await import('../src/game/pieces');
+    const { restHeight, restRotation } = await import('../src/world/pieceShape');
+    const tw = TableWorld.create(R);
+    const s = tw.pieces.find((p) => p.owner === PLAYER && p.kind === shooter)!;
+    const t = tw.pieces.find((p) => p.owner === PLAYER && p.kind === target && p.id !== s.id)!;
+    for (const p of tw.pieces) if (p.id !== s.id && p.id !== t.id) tw.removePiece(p.id);
+    const f = BOARD_FRAMES[PLAYER];
+    const place = (id: number, kind: 'K' | 'P', x: number, yaw: number) => {
+      const q = f.quaternion.clone().multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw)).multiply(restRotation(PIECE_SPECS[kind]));
+      tw.body(id)!.setTranslation(new Vector3(x, restHeight(PIECE_SPECS[kind]) + 0.02, z).applyMatrix4(f.matrix), true);
+      tw.body(id)!.setRotation(q, true);
+    };
+    place(s.id, shooter, -6, yawS);
+    place(t.id, target, -6 + (PIECE_SPECS[shooter].width + PIECE_SPECS[target].width) / 2 + gap, yawT);
+    simulate(tw, 2.5);
+    return { tw, s: s.id, t: t.id, f, Vector3 };
+  };
+
+  it('a full-power flick into a neighbour never passes through it', async () => {
+    // Cases that tunnelled with a 2 cm soft-CCD distance (a full-power piece moves 3.75 cm
+    // per step).
+    for (const [shooter, target, gap, yawS, yawT, z, power] of [
+      ['K', 'P', 1.92, -0.53, 0.11, 13.1, 0.85],
+      ['K', 'P', 1.94, -0.07, 0.15, -5.3, 0.85],
+      ['P', 'K', 2.14, -0.22, 0.51, -7.6, 1],
+      ['P', 'P', 2.19, 0.09, -0.06, -4.6, 0.85],
+    ] as const) {
+      const { tw, s, t, f } = await pair(shooter, target, gap, yawS, yawT, z);
+      const sp = tw.position(s)!;
+      const tp = tw.position(t)!.clone();
+      const dir = tp.clone().sub(sp);
+      dir.addScaledVector(f.normal, -dir.dot(f.normal)).normalize();
+      tw.flick(s, dir, power);
+      simulate(tw, 0.5);
+      const moved = tw.position(t) ? tw.position(t)!.distanceTo(tp) : Infinity;
+      expect(moved).toBeGreaterThan(0.3);
+      tw.free();
+    }
+  });
+
+  it('a piece sliding past with a small clearance does not drag its neighbour', async () => {
+    for (const gap of [0.3, 1.0]) {
+      const { tw, s, t, f, Vector3 } = await pair('P', 'P', gap, 0, 0, 0);
+      const before = tw.position(t)!.clone();
+      // Slide uphill from below, passing the target on its side.
+      tw.body(s)!.setTranslation(tw.position(s)!.clone().add(new Vector3(0, 0, 10).applyQuaternion(f.quaternion)), true);
+      tw.body(t)!.setTranslation(before, true);
+      simulate(tw, 0.25);
+      const start = tw.position(t)!.clone();
+      tw.flick(s, surfaceDirection(PLAYER, 0), 1);
+      simulate(tw, 2);
+      expect(tw.position(t)!.distanceTo(start)).toBeLessThan(0.1);
+      tw.free();
+    }
+  });
+});
