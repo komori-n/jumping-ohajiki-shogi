@@ -35,6 +35,8 @@ export interface Shot {
   /** In-plane angle on the board the piece rests on; 0 = straight uphill. */
   angle: number;
   power: number;
+  /** Plan that produced the shot (for inspection and tests). */
+  category?: Category;
 }
 
 /** Small deterministic PRNG so plans are reproducible for a given seed. */
@@ -343,7 +345,7 @@ function generateCandidates(
   for (let i = 0; i < count; i++) {
     const category = choose();
     const add = (shot: Shot) => {
-      shots.push(shot);
+      shots.push(category ? { ...shot, category } : shot);
       tags.push(category);
     };
     if (category === 'kingSlide' || category === 'slide') {
@@ -675,6 +677,44 @@ export function planShot(
   }
   const best = scored[0];
   return { shot: best?.shot ?? null, score: best?.score ?? -Infinity, evaluated, ranked };
+}
+
+/**
+ * A shot chosen without any simulation, for devices too slow to plan in time. Jump powers
+ * come from a linear fit of the probe: about 0.49 lands mid-board from local z = -5, and
+ * each cm further down the slope needs 0.0083 more.
+ */
+export function quickShot(tw: TableWorld, side: Side, rand: () => number): Shot | null {
+  const mine = flickablePieces(tw, side);
+  if (mine.length === 0) return null;
+  const enemy = (1 - side) as Side;
+  const targets = piecesOn(tw, enemy, enemy, true);
+  const pick = (ids: number[]) => ids[Math.floor(rand() * ids.length)];
+  const king = mine.find((id) => tw.pieces[id].kind === 'K');
+  const onEnemy = mine.filter((id) => localOn(tw, id)?.side === enemy);
+  if (targets.length === 0) return { pieceId: pick(mine), angle: (rand() - 0.5) * 0.4, power: 0.5 };
+  const t = tw.position(pick(targets))!;
+  if (onEnemy.length > 0) {
+    // Already in the enemy camp: bulldoze downhill at full speed.
+    const pieceId = king !== undefined && onEnemy.includes(king) ? king : pick(onEnemy);
+    return { pieceId, angle: angleToward(tw, pieceId, t) ?? 0, power: 0.85 };
+  }
+  const lane = king !== undefined ? laneBlockers(tw, side) : null;
+  const shooters = mine.filter((id) => id !== king);
+  const pieceId =
+    king !== undefined && (lane?.count === 0 || shooters.length === 0)
+      ? king
+      : lane && lane.straight.length > 0
+        ? pick(lane.straight)
+        : pick(shooters);
+  const from = localOn(tw, pieceId);
+  const angle = angleToward(tw, pieceId, t) ?? 0;
+  if (!from) return { pieceId, angle, power: 0.6 };
+  const tz = toLocal(BOARD_FRAMES[enemy], t).z;
+  // Distance to the jump edge grows with the slant of the shot.
+  const z = (from.l.z + BOARD.depth / 2) / Math.max(0.5, Math.cos(angle)) - BOARD.depth / 2;
+  const power = 0.49 + 0.0083 * (z + 5) + 0.0028 * (tz - 3);
+  return { pieceId, angle, power: Math.min(0.95, Math.max(0.3, power)) };
 }
 
 /** The best `n` shots, skipping near-duplicates of an already chosen one. */

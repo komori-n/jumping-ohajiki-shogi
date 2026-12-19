@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DIFFICULTIES, planShot, simulateShot } from '../src/ai/planner';
+import { DIFFICULTIES, mulberry32, planShot, quickShot, simulateShot } from '../src/ai/planner';
 import { CPU, PLAYER } from '../src/world/layout';
 import { TableWorld, initPhysics, type Rapier } from '../src/world/physics';
 
@@ -41,6 +41,29 @@ describe('CPU planner', () => {
     const b = planShot(R, snap, DIFFICULTIES.easy, 7);
     expect(a).toEqual(b);
     tw.free();
+  });
+});
+
+describe('quick shot (slow devices)', () => {
+  it('jumps an own piece into the enemy camp without simulating', () => {
+    const base = TableWorld.create(R);
+    for (let i = 0; i < 90; i++) base.step();
+    const snap = base.snapshot();
+    base.free();
+    let taken = 0;
+    for (let seed = 0; seed < 10; seed++) {
+      const tw = TableWorld.fromSnapshot(R, snap);
+      const shot = quickShot(tw, CPU, mulberry32(seed))!;
+      expect(tw.pieces[shot.pieceId].owner).toBe(CPU);
+      expect(shot.power).toBeGreaterThanOrEqual(0.3);
+      expect(shot.power).toBeLessThanOrEqual(0.95);
+      const before = tw.remaining()[PLAYER];
+      simulateShot(tw, shot);
+      taken += before - tw.remaining()[PLAYER];
+      tw.free();
+    }
+    // About one piece every other shot from the opening position.
+    expect(taken).toBeGreaterThanOrEqual(2);
   });
 });
 

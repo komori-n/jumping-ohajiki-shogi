@@ -130,6 +130,18 @@ export class Hud {
     return `ジャンプ台おはじき将棋で${this.brag}`;
   }
 
+  /** Small diagnostic line in the corner (`?debug`). */
+  setDebug(text: string): void {
+    let el = document.getElementById('debug-line');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'debug-line';
+      el.className = 'debug-line';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+  }
+
   setMuted(m: boolean): void {
     this.soundBtn.textContent = m ? '🔇' : '🔊';
   }

@@ -14,6 +14,9 @@ import type { Stage } from '../world/scene';
 import { TrajectoryProbe } from './predict';
 import { decideOutcome, type Outcome } from './rules';
 
+/** `?debug` in the URL shows CPU timing on screen. */
+const DEBUG = new URLSearchParams(location.search).has('debug');
+
 type Phase = 'idle' | 'aim' | 'cpu' | 'flying' | 'resolving' | 'over';
 
 const MAX_SHOT_SECONDS = 9;
@@ -141,6 +144,10 @@ export class Game {
     this.hud.thinking(true);
     const started = performance.now();
     const shot = await cpu.think(tw.snapshot());
+    if (DEBUG && cpu.last) {
+      const { ms, quick, evaluated } = cpu.last;
+      this.hud.setDebug(`CPU ${Math.round(ms)} ms ${quick ? '(quick shot)' : `evaluated ${evaluated}`}`);
+    }
     const wait = Math.max(0, 600 - (performance.now() - started));
     await new Promise((r) => setTimeout(r, wait));
     if (match !== this.matchId || this.phase !== 'cpu') return;
