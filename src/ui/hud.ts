@@ -7,8 +7,6 @@ function $(id: string): HTMLElement {
 }
 
 const HASHTAG = 'ジャンプ台おはじき将棋';
-/** Post text from the title screen. */
-const INVITE = '将棋盤がジャンプ台!! 駒を弾いて相手の駒をぜんぶ落とす「ジャンプ台おはじき将棋」で遊ぼう!';
 
 /** The game's address without query or hash. */
 function pageUrl(): string {
@@ -47,7 +45,8 @@ export class Hud {
     $('btn-title').addEventListener('click', () => this.onTitle());
     const result = () => `ジャンプ台おはじき将棋で${this.brag}`;
     this.wireShare('btn-post', 'btn-share', result);
-    this.wireShare('btn-title-post', 'btn-title-share', () => INVITE);
+    // From the title screen the link card and hashtag say it all.
+    this.wireShare('btn-title-post', 'btn-title-share', () => '');
     $('btn-retire').addEventListener('click', () => this.onTitle());
     $('btn-view').addEventListener('click', () => this.onView());
     this.soundBtn.addEventListener('click', () => this.onSound());
@@ -115,7 +114,8 @@ export class Hud {
   /** Hooks up an X post button and an OS share-sheet button (removed where unsupported). */
   private wireShare(postId: string, shareId: string, text: () => string): void {
     $(postId).addEventListener('click', () => {
-      const q = new URLSearchParams({ text: `${text()}\n`, url: pageUrl(), hashtags: HASHTAG });
+      const body = text();
+      const q = new URLSearchParams({ ...(body ? { text: `${body}\n` } : {}), url: pageUrl(), hashtags: HASHTAG });
       window.open(`https://x.com/intent/post?${q}`, '_blank', 'noopener');
     });
     const share = $(shareId);
@@ -125,7 +125,7 @@ export class Hud {
     }
     share.addEventListener('click', () => {
       // A rejection only means the user dismissed the sheet.
-      navigator.share({ title: document.title, text: `${text()} #${HASHTAG}`, url: pageUrl() }).catch(() => undefined);
+      navigator.share({ title: document.title, text: `${text()} #${HASHTAG}`.trim(), url: pageUrl() }).catch(() => undefined);
     });
   }
 

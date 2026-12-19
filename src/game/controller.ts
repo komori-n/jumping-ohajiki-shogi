@@ -403,12 +403,11 @@ export class Game {
       return;
     }
     const won = outcome.winner === PLAYER;
-    const left = this.tw?.remaining()[PLAYER] ?? 0;
     this.hud.showResult(
       won ? 'win' : 'lose',
       won ? `CPU(${this.difficultyLabel()})をやっつけた!` : 'つぎこそ全部落としてやれ!',
       won
-        ? `CPU(${this.difficultyLabel()})に勝った!🎉 王将以外の駒は残り${left}枚`
+        ? `CPU(${this.difficultyLabel()})に勝った!🎉`
         : `CPU(${this.difficultyLabel()})に負けた…つぎはリベンジ!`,
     );
     if (won) {
