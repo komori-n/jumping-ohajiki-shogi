@@ -1,5 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { INITIAL_PLACEMENT } from '../src/game/pieces';
+import { Quaternion, Vector3 } from 'three';
+import { mulberry32 } from '../src/ai/planner';
+import { INITIAL_PLACEMENT, PIECE_SPECS, type PieceKind } from '../src/game/pieces';
+import { pieceOutline, restHeight, restRotation } from '../src/world/pieceShape';
 import { BOARD_FRAMES, CPU, PLAYER, boardUnder, toLocal } from '../src/world/layout';
 import { TableWorld, initPhysics, quat, surfaceDirection, type Rapier } from '../src/world/physics';
 
@@ -129,10 +132,7 @@ describe('trajectory guide', () => {
 
 describe('collisions', () => {
   // Places a lone shooter and target side by side (with yaw) on the player's board.
-  const pair = async (shooter: 'K' | 'P', target: 'K' | 'P', gap: number, yawS: number, yawT: number, z: number) => {
-    const { Quaternion, Vector3 } = await import('three');
-    const { PIECE_SPECS } = await import('../src/game/pieces');
-    const { restHeight, restRotation } = await import('../src/world/pieceShape');
+  const pair = (shooter: 'K' | 'P', target: 'K' | 'P', gap: number, yawS: number, yawT: number, z: number) => {
     const tw = TableWorld.create(R);
     const s = tw.pieces.find((p) => p.owner === PLAYER && p.kind === shooter)!;
     const t = tw.pieces.find((p) => p.owner === PLAYER && p.kind === target && p.id !== s.id)!;
@@ -146,10 +146,10 @@ describe('collisions', () => {
     place(s.id, shooter, -6, yawS);
     place(t.id, target, -6 + (PIECE_SPECS[shooter].width + PIECE_SPECS[target].width) / 2 + gap, yawT);
     simulate(tw, 2.5);
-    return { tw, s: s.id, t: t.id, f, Vector3 };
+    return { tw, s: s.id, t: t.id, f };
   };
 
-  it('a full-power flick into a neighbour never passes through it', async () => {
+  it('a full-power flick into a neighbour never passes through it', () => {
     // Cases that tunnelled with a 2 cm soft-CCD distance (a full-power piece moves 3.75 cm
     // per step).
     for (const [shooter, target, gap, yawS, yawT, z, power] of [
@@ -158,7 +158,7 @@ describe('collisions', () => {
       ['P', 'K', 2.14, -0.22, 0.51, -7.6, 1],
       ['P', 'P', 2.19, 0.09, -0.06, -4.6, 0.85],
     ] as const) {
-      const { tw, s, t, f } = await pair(shooter, target, gap, yawS, yawT, z);
+      const { tw, s, t, f } = pair(shooter, target, gap, yawS, yawT, z);
       const sp = tw.position(s)!;
       const tp = tw.position(t)!.clone();
       const dir = tp.clone().sub(sp);
@@ -171,9 +171,62 @@ describe('collisions', () => {
     }
   });
 
-  it('a piece sliding past with a small clearance does not drag its neighbour', async () => {
+  it('a full-power flick at a touching neighbour hits it from any heading and yaw', () => {
+    // Furthest extent of a yawed piece outline along the unit board direction (dx, dz).
+    const support = (kind: PieceKind, yaw: number, dx: number, dz: number) =>
+      Math.max(
+        ...pieceOutline(PIECE_SPECS[kind]).map(
+          (p) => (p.x * Math.cos(yaw) + p.z * Math.sin(yaw)) * dx + (-p.x * Math.sin(yaw) + p.z * Math.cos(yaw)) * dz,
+        ),
+      );
+    const kinds: PieceKind[] = ['K', 'R', 'G', 'S', 'N', 'L', 'P'];
+    const rand = mulberry32(77);
+    const f = BOARD_FRAMES[PLAYER];
+    const misses: string[] = [];
+    for (let trial = 0; trial < 120; trial++) {
+      const sk = kinds[Math.floor(rand() * kinds.length)];
+      const tk = kinds[Math.floor(rand() * kinds.length)];
+      const yawS = rand() * Math.PI * 2;
+      const yawT = rand() * Math.PI * 2;
+      const heading = rand() * Math.PI * 2;
+      const gap = 0.1 + rand() * 1.4;
+      const z = -10 + rand() * 22;
+      const tw = TableWorld.create(R);
+      const s = tw.pieces.find((p) => p.owner === PLAYER && p.kind === sk)!;
+      const t = tw.pieces.find((p) => p.kind === tk && p.id !== s.id)!;
+      for (const p of tw.pieces) if (p.id !== s.id && p.id !== t.id) tw.removePiece(p.id);
+      const dx = Math.sin(heading);
+      const dz = -Math.cos(heading);
+      const reach = support(sk, yawS, dx, dz) + support(tk, yawT, -dx, -dz) + gap;
+      const place = (id: number, kind: PieceKind, x: number, zz: number, yaw: number) => {
+        const q = f.quaternion
+          .clone()
+          .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw))
+          .multiply(restRotation(PIECE_SPECS[kind]));
+        tw.body(id)!.setTranslation(new Vector3(x, restHeight(PIECE_SPECS[kind]) + 0.01, zz).applyMatrix4(f.matrix), true);
+        tw.body(id)!.setRotation(q, true);
+      };
+      place(s.id, sk, 0, z, yawS);
+      place(t.id, tk, dx * reach, z + dz * reach, yawT);
+      for (let i = 0; i < 60; i++) tw.step();
+      const sp = tw.position(s.id);
+      const tp = tw.position(t.id)?.clone();
+      if (sp && tp) {
+        const dir = tp.clone().sub(sp);
+        dir.addScaledVector(f.normal, -dir.dot(f.normal)).normalize();
+        tw.flick(s.id, dir, 1);
+        for (let i = 0; i < 60; i++) tw.step();
+        const moved = tw.position(t.id)?.distanceTo(tp) ?? Infinity;
+        if (moved < 0.3) misses.push(`#${trial} ${sk}->${tk}`);
+      }
+      tw.free();
+    }
+    expect(misses).toEqual([]);
+  });
+
+  it('a piece sliding past with a small clearance does not drag its neighbour', () => {
     for (const gap of [0.3, 1.0]) {
-      const { tw, s, t, f, Vector3 } = await pair('P', 'P', gap, 0, 0, 0);
+      const { tw, s, t, f } = pair('P', 'P', gap, 0, 0, 0);
       const before = tw.position(t)!.clone();
       // Slide uphill from below, passing the target on its side.
       tw.body(s)!.setTranslation(tw.position(s)!.clone().add(new Vector3(0, 0, 10).applyQuaternion(f.quaternion)), true);

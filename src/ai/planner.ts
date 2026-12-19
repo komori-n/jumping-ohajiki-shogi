@@ -133,7 +133,24 @@ function aimPower(
 }
 
 /** Smallest power (by the probe) at which the piece touches down on the `target` board. */
-function minCrossingPower(tw: TableWorld, probe: TrajectoryProbe, pieceId: number, angle: number, target: Side): number | null {
+function minCrossingPower(
+  tw: TableWorld,
+  probe: TrajectoryProbe,
+  pieceId: number,
+  angle: number,
+  target: Side,
+  cache: Map<string, number | null>,
+): number | null {
+  // Nearby angles need nearly the same power: reuse the result per 0.05 rad bucket.
+  const key = `${pieceId}:${Math.round(angle * 20)}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const result = searchCrossingPower(tw, probe, pieceId, angle, target);
+  cache.set(key, result);
+  return result;
+}
+
+function searchCrossingPower(tw: TableWorld, probe: TrajectoryProbe, pieceId: number, angle: number, target: Side): number | null {
   const body = tw.body(pieceId);
   if (!body) return null;
   const pos = vec(body.translation());
@@ -148,9 +165,9 @@ function minCrossingPower(tw: TableWorld, probe: TrajectoryProbe, pieceId: numbe
   };
   // Landing happens in a window of powers (stronger jumps overshoot the board): find the
   // first landing power on a coarse scan, then refine below it.
-  let lo = 0.3;
+  let lo = 0.4;
   let hi = -1;
-  for (let p = 0.35; p <= 0.9; p += 0.05) {
+  for (let p = 0.45; p <= 0.9; p += 0.05) {
     if (lands(p)) {
       hi = p;
       break;
@@ -158,7 +175,7 @@ function minCrossingPower(tw: TableWorld, probe: TrajectoryProbe, pieceId: numbe
     lo = p;
   }
   if (hi < 0) return null;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5; i++) {
     const mid = (lo + hi) / 2;
     if (lands(mid)) hi = mid;
     else lo = mid;
@@ -301,7 +318,9 @@ function generateCandidates(
   if ((kingOnOwn || (race && shooters.length > 0)) && enemyTargets.length > 0) weights.push(['perch', perchWeight]);
   // Opening book: with the army intact, jump the piece in front of the king first.
   const book = remaining === 19 && openers === lane?.straight;
-  if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book ? 1.2 : 0.25]);
+  // Still early with a single piece in front of the king: clearing it stays the main plan.
+  const earlyOpener = remaining >= 14 && lane !== null && lane.straight.length === 1;
+  if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book || earlyOpener ? 1.2 : 0.25]);
   const kingIntrudes = intruders.some((id) => tw.pieces[id].kind === 'K');
   // Endgame race: with the enemy nearly wiped out, tempo spent on defense is mostly wasted.
   if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.2 : 0.4) : 0.15]);
@@ -319,8 +338,14 @@ function generateCandidates(
   };
   const target = () => pickTarget(tw, enemy, rand);
 
+  const tags: (Category | null)[] = [];
+  const crossingCache = new Map<string, number | null>();
   for (let i = 0; i < count; i++) {
     const category = choose();
+    const add = (shot: Shot) => {
+      shots.push(shot);
+      tags.push(category);
+    };
     if (category === 'kingSlide' || category === 'slide') {
       // A piece in the enemy camp (above all the king) bulldozes pieces off the low edge.
       const pieceId = category === 'kingSlide' ? king! : pick(onEnemy.filter((id) => id !== king));
@@ -328,13 +353,13 @@ function generateCandidates(
       // more down at once beats picking them off one by one.
       const line = rand() < 0.65 ? pickWeighted(sweepAngles(tw, pieceId, enemyTargets), rand) : null;
       if (line) {
-        shots.push({ pieceId, angle: line.angle + (rand() - 0.5) * 0.1, power: 0.75 + rand() * 0.25 });
+        add({ pieceId, angle: line.angle + (rand() - 0.5) * 0.1, power: 0.75 + rand() * 0.25 });
         continue;
       }
       const t = target()!;
       const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.12;
       const power = rand() < 0.6 ? (aimPower(tw, probe, pieceId, angle, t, -4 - rand() * 14, 0.05, 0.8) ?? 0.4) : 0.15 + rand() * 0.5;
-      shots.push({ pieceId, angle, power });
+      add({ pieceId, angle, power });
       continue;
     }
     if (category === 'kingJump' || category === 'opener' || category === 'jump') {
@@ -347,7 +372,7 @@ function generateCandidates(
       const tl = toLocal(BOARD_FRAMES[enemy], t);
       const shortBy = tl.z < -6 && rand() < 0.6 ? -1 - rand() * 4 : 1 + rand() * 7;
       const power = aimPower(tw, probe, pieceId, angle, t, shortBy) ?? 0.65;
-      shots.push({ pieceId, angle, power });
+      add({ pieceId, angle, power });
       continue;
     }
     if (category === 'perch') {
@@ -355,8 +380,8 @@ function generateCandidates(
       const pieceId = kingOnOwn && (rand() < 0.7 || shooters.length === 0) ? king! : pick(shooters);
       const goal = boardPoint(enemy, (rand() - 0.5) * 22, -10);
       const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.04;
-      const min = minCrossingPower(tw, probe, pieceId, angle, enemy);
-      shots.push({ pieceId, angle, power: min === null ? 0.62 : min + rand() * 0.015 });
+      const min = minCrossingPower(tw, probe, pieceId, angle, enemy, crossingCache);
+      add({ pieceId, angle, power: min === null ? 0.62 : min + rand() * 0.015 });
       continue;
     }
     if (category === 'evict') {
@@ -366,7 +391,7 @@ function generateCandidates(
       const pieceId = kingOnOwn && rand() < 0.65 ? king! : pick(onOwn);
       const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.1;
       const power = aimPower(tw, probe, pieceId, angle, t, -6 - rand() * 10, 0.05, 0.8) ?? 0.4;
-      shots.push({ pieceId, angle, power });
+      add({ pieceId, angle, power });
       continue;
     }
     if (category === 'retreat') {
@@ -378,12 +403,28 @@ function generateCandidates(
       const goal = boardPoint(side, sx * (5 + rand() * 8), -7 - rand() * 6);
       const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.06;
       const power = aimPower(tw, probe, pieceId, angle, goal, 0, 0.05, 0.7) ?? 0.3;
-      shots.push({ pieceId, angle, power });
+      add({ pieceId, angle, power });
       continue;
     }
-    shots.push({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
+    add({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
   }
-  return shots;
+  return interleave(shots, tags);
+}
+
+/** Categories in evaluation order: attacks first, so a time-limited plan still sees them. */
+const CATEGORY_ORDER: (Category | null)[] = ['kingSlide', 'kingJump', 'opener', 'perch', 'slide', 'evict', 'jump', 'retreat', null];
+
+/** Round-robin over categories in priority order (keeps variety when the list is cut short). */
+function interleave(shots: Shot[], tags: (Category | null)[]): Shot[] {
+  const queues = CATEGORY_ORDER.map((c) => shots.filter((_, i) => tags[i] === c));
+  const out: Shot[] = [];
+  while (out.length < shots.length) {
+    for (const q of queues) {
+      const s = q.shift();
+      if (s) out.push(s);
+    }
+  }
+  return out;
 }
 
 interface Summary {
@@ -546,7 +587,7 @@ export interface PlanResult {
  * difficulty's execution noise and keeps the most reliable.
  */
 /** Candidates always simulated, however slow the device. */
-const MIN_FIRST_PASS = 12;
+const MIN_FIRST_PASS = 20;
 
 export function planShot(
   R: Rapier,

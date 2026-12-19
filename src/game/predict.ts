@@ -1,7 +1,7 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { BOARD_FRAMES, boardUnder, toLocal, type Side } from '../world/layout';
-import { PHYSICS, buildTable, flickSpeed, configure, pieceCollider, type Rapier } from '../world/physics';
+import { LAUNCH_HOLD_STEPS, PHYSICS, buildTable, flickSpeed, configure, holdOnSurface, pieceCollider, stepWorld, type Rapier } from '../world/physics';
 import { PIECE_SPECS, type PieceKind } from './pieces';
 
 const MAX_SECONDS = 3;
@@ -64,8 +64,12 @@ export class TrajectoryProbe {
     let travelled = 0;
     let last = pos.clone();
     const steps = Math.round(MAX_SECONDS / PHYSICS.timestep);
+    let holding = true;
     for (let i = 0; i < steps; i++) {
-      this.world.step();
+      // Same launch hold as TableWorld.flick, so predictions match the real shot.
+      if (holding) holding = i < LAUNCH_HOLD_STEPS && holdOnSurface(body, side, kind);
+      const lv = body.linvel();
+      stepWorld(this.world, Math.hypot(lv.x, lv.y, lv.z));
       const t = body.translation();
       const p = new Vector3(t.x, t.y, t.z);
       travelled += p.distanceTo(last);

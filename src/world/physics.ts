@@ -11,6 +11,7 @@ import {
   komadaiPositions,
   legLocalPositions,
   squareLocal,
+  toLocal,
   type Side,
 } from './layout';
 import { pieceHullPoints, restHeight, restRotation } from './pieceShape';
@@ -36,6 +37,8 @@ export const PHYSICS = {
   /** Fraction of the top speed even the lightest flick gets, so a tap reaches a neighbour. */
   minFlickFraction: 0.08,
   softCcdPrediction: 6,
+  /** Normalized (× lengthUnit) distance for predictive contacts. */
+  predictionDistance: 0.002,
   /** Pieces whose center drops below this height have hit the floor. */
   floorHitY: FLOOR_Y + 2.2,
   farLimit: 400,
@@ -62,6 +65,8 @@ export class TableWorld {
   readonly world: RAPIER.World;
   readonly pieces: PieceState[];
   private readonly bodies = new Map<number, RAPIER.RigidBody>();
+  /** The piece just flicked, held on its board for a few steps (see holdOnSurface). */
+  private launch: { id: number; side: Side; steps: number } | null = null;
 
   private constructor(
     private readonly R: Rapier,
@@ -140,7 +145,18 @@ export class TableWorld {
   }
 
   step(): void {
-    this.world.step();
+    if (this.launch) {
+      const { id, side } = this.launch;
+      const body = this.bodies.get(id);
+      if (!body || --this.launch.steps <= 0 || !holdOnSurface(body, side, this.pieces[id].kind)) this.launch = null;
+    }
+    let fastest = 0;
+    for (const body of this.bodies.values()) {
+      if (body.isSleeping()) continue;
+      const v = body.linvel();
+      fastest = Math.max(fastest, v.x * v.x + v.y * v.y + v.z * v.z);
+    }
+    stepWorld(this.world, Math.sqrt(fastest));
   }
 
   /**
@@ -154,6 +170,8 @@ export class TableWorld {
     const m = body.mass();
     body.wakeUp();
     body.applyImpulse({ x: dir.x * speed * m, y: dir.y * speed * m, z: dir.z * speed * m }, true);
+    const side = boardUnder(vec(body.translation()));
+    this.launch = side === null ? null : { id, side, steps: LAUNCH_HOLD_STEPS };
   }
 
   /** Marks pieces that have fallen to the floor or flown away as out; returns their ids. */
@@ -263,12 +281,49 @@ export function flickSpeed(power: number): number {
   return PHYSICS.maxFlickSpeed * (PHYSICS.minFlickFraction + (1 - PHYSICS.minFlickFraction) * p);
 }
 
+/**
+ * Advances one fixed timestep, split into substeps while something moves fast. A full-power
+ * piece covers 3.75 cm per step, and with CCD alone it sometimes rides over or slips past a
+ * neighbour it was flicked straight at.
+ */
+export function stepWorld(world: RAPIER.World, fastestSpeed: number): void {
+  const n = fastestSpeed > 300 ? 8 : fastestSpeed > 150 ? 4 : fastestSpeed > 60 ? 2 : 1;
+  if (n === 1) {
+    world.step();
+    return;
+  }
+  world.timestep = PHYSICS.timestep / n;
+  for (let i = 0; i < n; i++) world.step();
+  world.timestep = PHYSICS.timestep;
+}
+
+/** Steps after a flick during which the shooter is kept from hopping off its board. */
+export const LAUNCH_HOLD_STEPS = 30;
+
+/**
+ * Cancels velocity away from the board while a freshly flicked piece still slides on it
+ * (`side`, near the surface). A full-power flick otherwise tends to hop and sail over the
+ * neighbour it was aimed at. Returns false once the piece has left the surface (e.g. jumped
+ * off the edge), after which it flies freely.
+ */
+export function holdOnSurface(body: RAPIER.RigidBody, side: Side, kind: PieceKind): boolean {
+  const pos = vec(body.translation());
+  if (boardUnder(pos) !== side) return false;
+  const frame = BOARD_FRAMES[side];
+  if (toLocal(frame, pos).y > restHeight(PIECE_SPECS[kind]) + 0.5) return false;
+  const v = body.linvel();
+  const n = frame.normal;
+  const vn = v.x * n.x + v.y * n.y + v.z * n.z;
+  if (vn > 0) body.setLinvel({ x: v.x - n.x * vn, y: v.y - n.y * vn, z: v.z - n.z * vn }, true);
+  return true;
+}
+
 export function configure(world: RAPIER.World): void {
   world.timestep = PHYSICS.timestep;
   world.lengthUnit = 100;
   world.numSolverIterations = 6;
   // The default predictive-contact distance (2 cm here) lets a passing piece drag neighbours it never touches.
-  world.integrationParameters.normalizedPredictionDistance = 0.002;
+  world.integrationParameters.normalizedPredictionDistance = PHYSICS.predictionDistance;
 }
 
 export function pieceCollider(R: Rapier, spec: PieceSpec): RAPIER.ColliderDesc {
