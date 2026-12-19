@@ -74,9 +74,9 @@ export class Hud {
     $('btn-again').addEventListener('click', () => this.onAgain());
     $('btn-title').addEventListener('click', () => this.onTitle());
     const result = () => `ジャンプ台おはじき将棋で${this.brag}`;
-    this.wireShare('btn-post', 'btn-share', result);
+    this.wireShare('res-x', 'res-sheet', result);
     // From the title screen the link card and hashtag say it all.
-    this.wireShare('btn-title-post', 'btn-title-share', () => '');
+    this.wireShare('top-x', 'top-sheet', () => '');
     $('btn-retire').addEventListener('click', () => this.onTitle());
     this.soundBtn.addEventListener('click', () => this.onSound());
   }
