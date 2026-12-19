@@ -264,8 +264,10 @@ function generateCandidates(
   const book = remaining === 19 && openers === lane?.straight;
   if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book ? 1.2 : 0.25]);
   const kingIntrudes = intruders.some((id) => tw.pieces[id].kind === 'K');
-  if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? 0.45 : 0.15]);
-  if (exposed.length > 0) weights.push(['retreat', 0.08 + 0.4 * guard]);
+  // Endgame race: with the enemy nearly wiped out, tempo spent on defense is mostly wasted.
+  const race = tw.remaining()[enemy] <= 3;
+  if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.2 : 0.4) : 0.15]);
+  if (exposed.length > 0) weights.push(['retreat', (0.08 + 0.4 * guard) * (race ? 0.35 : 1)]);
   if (shooters.length > 0 && enemyTargets.length > 0) weights.push(['jump', 0.1]);
   if (book && enemyTargets.length > 0) weights.splice(0, weights.length, ['opener', 1]);
   const total = weights.reduce((a, [, w]) => a + w, 0);
@@ -462,11 +464,14 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
       const at = localOn(after, p.id);
       if (!at || at.side === p.owner) continue;
       // A king raiding the other camp: worth more the more victims lie below it.
-      const below = piecesOn(after, (1 - p.owner) as Side, at.side, true).filter(
-        (id) => localOn(after, id)!.l.z > at.l.z,
-      ).length;
-      const raid = KING_RAID + 5 * Math.min(below, 8);
-      score += mine ? raid : -raid;
+      // A raiding king can sweep any piece on that board (pieces on the top row go off
+      // the inner edge). It is worth more as the victims dwindle, less on the brink.
+      const victims = piecesOn(after, at.side, at.side, true).length;
+      const pos = after.position(p.id)!;
+      const brink = Math.max(0, 3 - edgeDistance(pos)) / 3;
+      const base = (KING_RAID + 5 * Math.min(victims, 8)) * (1 - 0.5 * brink);
+      if (mine) score += base * (1 + 3 / Math.max(1, remaining[enemy]));
+      else score -= base;
       continue;
     }
     const v = PIECE_SPECS[p.kind].value + 3;

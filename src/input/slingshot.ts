@@ -23,6 +23,10 @@ import type { PieceMesh } from '../world/models/piece';
 
 /** Screen drag distance, as a fraction of the shorter screen side, that gives full power. */
 export const FULL_PULL_SCREEN = 0.4;
+/** Same for a mouse: the pointer can leave the window, so a longer pull gives finer power. */
+export const FULL_PULL_MOUSE = 0.5;
+/** Power change per mouse-wheel notch while aiming (Shift: a quarter of it). */
+const WHEEL_STEP = 0.02;
 /** Length (cm) of the rubber band drawn at full power. */
 const BAND_LENGTH = 12;
 /** A finger within this fraction of the shorter screen side from an edge counts as at the edge. */
@@ -81,6 +85,8 @@ export class Slingshot {
   private readonly finger = new Vector2();
   /** Real pointer position; `finger` is the virtual one (slower while Shift is held). */
   private readonly real = new Vector2();
+  /** The current drag uses a mouse: no edge charge (the pointer may leave the window). */
+  private mouse = false;
   private readonly extra = new Vector2();
   private charging = false;
 
@@ -135,6 +141,7 @@ export class Slingshot {
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     window.addEventListener('pointercancel', this.onCancel);
+    window.addEventListener('wheel', this.onWheel, { passive: false });
   }
 
   get aiming(): boolean {
@@ -153,7 +160,7 @@ export class Slingshot {
 
   private fullPullPx(): number {
     const rect = this.dom.getBoundingClientRect();
-    return FULL_PULL_SCREEN * Math.min(rect.width, rect.height);
+    return (this.mouse ? FULL_PULL_MOUSE : FULL_PULL_SCREEN) * Math.min(rect.width, rect.height);
   }
 
   /** Recomputes aim from the finger position plus the edge-charge offset. */
@@ -162,9 +169,10 @@ export class Slingshot {
     const pull = this.finger.clone().sub(this.touch);
     const len = pull.length();
     if (len > 1) {
-      // Keep the charge offset aligned with the current pull direction.
+      // Keep the charge/wheel offset aligned with the current pull direction; it may shorten
+      // the pull (wheel down) but never past zero.
       const dir = pull.divideScalar(len);
-      this.extra.copy(dir.multiplyScalar(Math.max(0, this.extra.dot(dir))));
+      this.extra.copy(dir.multiplyScalar(Math.max(-len, this.extra.dot(dir))));
     }
     const x = this.grab.x + this.finger.x - this.touch.x + this.extra.x;
     const y = this.grab.y + this.finger.y - this.touch.y + this.extra.y;
@@ -182,7 +190,7 @@ export class Slingshot {
   tick(dt: number): void {
     const wasCharging = this.charging;
     this.charging = false;
-    if (this.active && !this.overCancel && this.power < 1) {
+    if (this.active && !this.mouse && !this.overCancel && this.power < 1) {
       const rect = this.dom.getBoundingClientRect();
       const margin = EDGE_MARGIN * Math.min(rect.width, rect.height);
       const pull = this.finger.clone().sub(this.touch);
@@ -246,6 +254,12 @@ export class Slingshot {
     this.finger.set(e.clientX, e.clientY);
     this.real.set(e.clientX, e.clientY);
     this.touch.set(e.clientX, e.clientY);
+    this.mouse = e.pointerType === 'mouse';
+    try {
+      this.dom.setPointerCapture(e.pointerId);
+    } catch {
+      // Capture is best effort; window listeners still track the drag.
+    }
     this.extra.set(0, 0);
     this.charging = false;
     this.cancelZone.classList.remove('hidden', 'active');
@@ -288,6 +302,22 @@ export class Slingshot {
     const target = this.endAim()!;
     if (cancel) this.hooks.onCancel();
     else this.hooks.onFire(target.pieceId, this.dir.clone(), this.power);
+  };
+
+  /** Mouse wheel while aiming: up = more power, down = less, along the current pull. */
+  private readonly onWheel = (e: WheelEvent): void => {
+    if (!this.active) return;
+    e.preventDefault();
+    const pull = this.finger.clone().sub(this.touch).add(this.extra);
+    const len = pull.length();
+    if (len < 1) return;
+    // Shift+wheel arrives as horizontal scroll in some browsers.
+    const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+    const notches = Math.max(-3, Math.min(3, -delta / 100));
+    const step = notches * WHEEL_STEP * (e.shiftKey ? 0.25 : 1) * this.fullPullPx();
+    // Never shrink the pull below zero: at most remove what is there.
+    this.extra.addScaledVector(pull.divideScalar(len), Math.max(step, -len));
+    this.refresh();
   };
 
   private readonly onCancel = (): void => {
