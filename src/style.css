@@ -254,8 +254,6 @@ button {
   inset: 0;
   z-index: 20;
   display: flex;
-  align-items: center;
-  justify-content: center;
   background: radial-gradient(circle at 50% 40%, rgba(181, 92, 255, 0.35), rgba(10, 0, 25, 0.75));
   backdrop-filter: blur(3px);
   overflow-y: auto;
@@ -267,6 +265,9 @@ button {
   padding: 24px 20px;
   max-width: 560px;
   width: 92vw;
+  /* Auto margins centre the card but, unlike align-items, keep its top reachable when it
+     is taller than the screen. */
+  margin: auto;
 }
 
 .logo {
@@ -364,7 +365,6 @@ button {
 
 .order {
   display: inline-flex;
-  margin-top: 14px;
   border: 2px solid rgba(255, 255, 255, 0.7);
   border-radius: 999px;
   overflow: hidden;
@@ -600,8 +600,13 @@ button {
   }
 }
 
-.title-share {
-  margin-top: 12px;
+.title-options {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 14px;
 }
 
 .title-note {
