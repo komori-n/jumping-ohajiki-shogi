@@ -93,8 +93,9 @@ function pickTarget(tw: TableWorld, enemy: Side, rand: () => number): Vector3 | 
 }
 
 /**
- * Finds a power that makes the piece touch down `shortBy` cm before `target` (measured along
- * the horizontal shot direction), using the single-piece trajectory probe.
+ * Finds a power that makes the piece come to rest (or touch down) `shortBy` cm before
+ * `target`, measured along the horizontal shot direction, using the single-piece probe.
+ * A negative `shortBy` aims past the target so the piece still has speed when it arrives.
  */
 function aimPower(
   tw: TableWorld,
@@ -103,6 +104,8 @@ function aimPower(
   angle: number,
   target: Vector3,
   shortBy: number,
+  lo = 0.3,
+  hi = 1.0,
 ): number | null {
   const body = tw.body(pieceId);
   if (!body) return null;
@@ -113,8 +116,6 @@ function aimPower(
   const flat = new Vector3(dir.x, 0, dir.z).normalize();
   const rot = quat(body.rotation());
   const kind = tw.pieces[pieceId].kind;
-  let lo = 0.3;
-  let hi = 1.0;
   for (let i = 0; i < 8; i++) {
     const mid = (lo + hi) / 2;
     const path = probe.predict(kind, pos, rot, side, dir, mid);
@@ -125,6 +126,62 @@ function aimPower(
   }
   return (lo + hi) / 2;
 }
+
+/** Board-local position of a piece, or null when it is not on a board. */
+function localOn(tw: TableWorld, id: number): { side: Side; l: Vector3 } | null {
+  const pos = tw.position(id);
+  if (!pos) return null;
+  const side = boardUnder(pos);
+  if (side === null) return null;
+  return { side, l: toLocal(BOARD_FRAMES[side], pos) };
+}
+
+/** Lanes the king is launched along (in-plane angles; 0 = straight uphill). */
+const KING_LANES = [-0.3, -0.15, 0, 0.15, 0.3];
+const LANE_HALF_WIDTH = 2.9;
+
+/** Own pieces sitting in a lane uphill of the king (fewest over all lanes, and who they are). */
+function laneBlockers(tw: TableWorld, side: Side): { count: number; ids: number[]; straight: number[] } {
+  const king = tw.pieces.find((p) => p.owner === side && p.kind === 'K' && !p.out);
+  const k = king ? localOn(tw, king.id) : null;
+  if (!king || !k || k.side !== side) return { count: 0, ids: [], straight: [] };
+  let best: number[] | null = null;
+  let straight: number[] = [];
+  const all = new Set<number>();
+  for (const a of KING_LANES) {
+    const ids: number[] = [];
+    for (const p of tw.pieces) {
+      if (p.out || p.owner !== side || p.id === king.id) continue;
+      const o = localOn(tw, p.id);
+      if (!o || o.side !== side) continue;
+      const dx = o.l.x - k.l.x;
+      const dz = o.l.z - k.l.z;
+      const along = dx * Math.sin(a) - dz * Math.cos(a);
+      const lateral = Math.abs(dx * Math.cos(a) + dz * Math.sin(a));
+      if (along > 1 && lateral < LANE_HALF_WIDTH) ids.push(p.id);
+    }
+    ids.forEach((id) => all.add(id));
+    if (a === 0) straight = ids;
+    if (!best || ids.length < best.length) best = ids;
+  }
+  const blocked = best !== null && best.length > 0;
+  return { count: best?.length ?? 0, ids: blocked ? [...all] : [], straight: blocked ? straight : [] };
+}
+
+/** World point on `side`'s board for board-local x/z. */
+function boardPoint(side: Side, x: number, z: number): Vector3 {
+  return new Vector3(x, 0, z).applyMatrix4(BOARD_FRAMES[side].matrix);
+}
+
+/** Enemy pieces on `board` (any kind unless `nonKing`). */
+function piecesOn(tw: TableWorld, owner: Side, board: Side, nonKing: boolean): number[] {
+  return tw.pieces
+    .filter((p) => !p.out && p.owner === owner && (!nonKing || p.kind !== 'K'))
+    .filter((p) => localOn(tw, p.id)?.side === board)
+    .map((p) => p.id);
+}
+
+type Category = 'kingSlide' | 'slide' | 'kingJump' | 'opener' | 'evict' | 'retreat' | 'jump';
 
 function generateCandidates(
   tw: TableWorld,
@@ -140,40 +197,84 @@ function generateCandidates(
   const onOwn = mine.filter((id) => boardUnder(tw.position(id)!) === side);
   const onEnemy = mine.filter((id) => boardUnder(tw.position(id)!) !== side);
   const king = mine.find((id) => tw.pieces[id].kind === 'K');
+  const kingOnEnemy = king !== undefined && onEnemy.includes(king);
+  const kingOnOwn = king !== undefined && onOwn.includes(king);
   const pick = (ids: number[]) => ids[Math.floor(rand() * ids.length)];
-  // Own pieces that could easily be knocked off.
-  const exposed = onOwn.filter((id) => tw.pieces[id].kind !== 'K' && danger(tw.position(id)!, side) > 0.2);
-  const defenseShare = exposed.length > 0 ? Math.min(0.55, 0.2 + 0.08 * exposed.length) : 0;
-  const center = BOARD_FRAMES[side].position;
+  const remaining = tw.remaining()[side];
+  const guard = guardFactor(remaining);
+  const shooters = onOwn.filter((id) => tw.pieces[id].kind !== 'K');
+  // Own pieces in the low half of their board: candidates for a retreat to the top rows.
+  const exposed = shooters.filter((id) => danger(tw.position(id)!, side) > 0.3);
+  const lane = kingOnOwn ? laneBlockers(tw, side) : null;
+  const blockers = lane?.ids ?? [];
+  // Joseki: the piece right in front of the king (the 5-7 pawn at the start) jumps first.
+  const openers = lane && lane.straight.length > 0 ? lane.straight : blockers;
+  const intruders = piecesOn(tw, enemy, side, false);
+  const enemyTargets = piecesOn(tw, enemy, enemy, true);
+
+  const weights: [Category, number][] = [];
+  if (kingOnEnemy && enemyTargets.length > 0) weights.push(['kingSlide', 0.5]);
+  if (onEnemy.some((id) => id !== king) && enemyTargets.length > 0) weights.push(['slide', 0.08]);
+  if (kingOnOwn && enemyTargets.length > 0) weights.push(['kingJump', blockers.length > 0 ? 0.2 : 0.45]);
+  // Opening book: with the army intact, jump the piece in front of the king first.
+  const book = remaining === 19 && openers === lane?.straight;
+  if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book ? 1.2 : 0.25]);
+  if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', 0.15]);
+  if (exposed.length > 0) weights.push(['retreat', 0.08 + 0.4 * guard]);
+  if (shooters.length > 0 && enemyTargets.length > 0) weights.push(['jump', 0.1]);
+  const total = weights.reduce((a, [, w]) => a + w, 0);
+  const choose = (): Category | null => {
+    let r = rand() * total;
+    for (const [c, w] of weights) {
+      r -= w;
+      if (r <= 0) return c;
+    }
+    return weights.length > 0 ? weights[weights.length - 1][0] : null;
+  };
+  const target = () => pickTarget(tw, enemy, rand);
 
   for (let i = 0; i < count; i++) {
-    const roll = rand();
-    const target = pickTarget(tw, enemy, rand);
-    if (roll < defenseShare) {
-      // Defense: move an exposed piece toward the middle of its board.
+    const category = choose();
+    if (category === 'kingSlide' || category === 'slide') {
+      // A piece in the enemy camp (above all the king) bulldozes pieces off the low edge.
+      const pieceId = category === 'kingSlide' ? king! : pick(onEnemy.filter((id) => id !== king));
+      const t = target()!;
+      const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.12;
+      const power = rand() < 0.6 ? (aimPower(tw, probe, pieceId, angle, t, -4 - rand() * 14, 0.05, 0.8) ?? 0.4) : 0.15 + rand() * 0.5;
+      shots.push({ pieceId, angle, power });
+      continue;
+    }
+    if (category === 'kingJump' || category === 'opener' || category === 'jump') {
+      // Jump into the enemy camp; the opener also clears the king's launch lane.
+      const pieceId = category === 'kingJump' ? king! : category === 'opener' ? pick(book || rand() < 0.75 ? openers : blockers) : pick(shooters);
+      const t = target()!;
+      const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.08;
+      const power = aimPower(tw, probe, pieceId, angle, t, 1 + rand() * 7) ?? 0.65;
+      shots.push({ pieceId, angle, power });
+      continue;
+    }
+    if (category === 'evict') {
+      // An enemy piece (e.g. its king) sits on our board: shoot it off.
+      const t = tw.position(pick(intruders))!;
+      const pieceId = pick(onOwn);
+      const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.1;
+      const power = aimPower(tw, probe, pieceId, angle, t, -6 - rand() * 10, 0.05, 0.8) ?? 0.4;
+      shots.push({ pieceId, angle, power });
+      continue;
+    }
+    if (category === 'retreat') {
+      // Gather the piece in the top rows of its own corner (upper left/right), clear of
+      // the king's centre lane: incoming pieces slide downhill and miss it there.
       const pieceId = pick(exposed);
-      const angle = (angleToward(tw, pieceId, center) ?? 0) + (rand() - 0.5) * 0.6;
-      shots.push({ pieceId, angle, power: 0.15 + rand() * 0.25 });
+      const o = localOn(tw, pieceId)!;
+      const sx = o.l.x === 0 ? (rand() < 0.5 ? -1 : 1) : Math.sign(o.l.x);
+      const goal = boardPoint(side, sx * (5 + rand() * 8), -7 - rand() * 6);
+      const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.06;
+      const power = aimPower(tw, probe, pieceId, angle, goal, 0, 0.05, 0.7) ?? 0.3;
+      shots.push({ pieceId, angle, power });
       continue;
     }
-    if (roll < defenseShare + 0.15 && onEnemy.length > 0 && target) {
-      // A piece already in the enemy camp (preferably the king): slide it into a target.
-      const pieceId = king !== undefined && onEnemy.includes(king) && rand() < 0.7 ? king : pick(onEnemy);
-      const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.15;
-      shots.push({ pieceId, angle, power: 0.15 + rand() * 0.4 });
-      continue;
-    }
-    if (onOwn.length === 0 || !target) {
-      shots.push({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
-      continue;
-    }
-    // Attack: mostly with the king, which respawns and so risks nothing but tempo.
-    const shooters = onOwn.filter((id) => tw.pieces[id].kind !== 'K');
-    const kingReady = king !== undefined && onOwn.includes(king);
-    const pieceId = kingReady && (rand() < 0.85 || shooters.length === 0) ? king : pick(shooters.length > 0 ? shooters : onOwn);
-    const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.08;
-    const power = aimPower(tw, probe, pieceId, angle, target, 1 + rand() * 6) ?? 0.65;
-    shots.push({ pieceId, angle, power });
+    shots.push({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
   }
   return shots;
 }
@@ -210,8 +311,9 @@ function edgeDistance(pos: Vector3): number {
 
 /**
  * How likely a piece of `owner` at `pos` is to be knocked off (0 = safe, 1 = on the brink).
- * Pieces near the low outer edge or the sides of their own board are at risk; a piece
- * stranded on the enemy board is always fairly exposed.
+ * On its own board a piece is safe in the top rows: incoming pieces land and slide downhill,
+ * so the low rows near the outer edge are where pieces get swept off. A piece stranded on
+ * the enemy board is always fairly exposed.
  */
 function danger(pos: Vector3, owner: Side): number {
   const side = boardUnder(pos);
@@ -220,10 +322,25 @@ function danger(pos: Vector3, owner: Side): number {
   const toOuter = BOARD.depth / 2 - l.z;
   const toSide = BOARD.width / 2 - Math.abs(l.x);
   const toInner = l.z + BOARD.depth / 2;
-  const d = Math.min(toOuter, toSide, toInner + 4);
-  const edge = Math.max(0, 9 - d) / 9;
-  return side === owner ? edge : Math.max(0.6, edge);
+  if (side !== owner) {
+    const d = Math.min(toOuter, toSide, toInner + 4);
+    return Math.max(0.6, Math.max(0, 9 - d) / 9);
+  }
+  const row = Math.min(1, Math.max(0, (l.z + 9) / 25));
+  const edge = (Math.max(0, 3.5 - toSide) / 3.5) * 0.6;
+  const inner = (Math.max(0, 2 - toInner) / 2) * 0.5;
+  return Math.max(row, edge, inner);
 }
+
+/** How much protecting exposed pieces matters: little in the opening, a lot when few remain. */
+function guardFactor(remaining: number): number {
+  return Math.min(1, Math.max(0.2, (12 - remaining) / 9));
+}
+
+/** Bonus for having the king in the enemy camp, from where it bulldozes pieces downhill. */
+const KING_RAID = 18;
+/** Penalty per own piece blocking every launch lane of the king. */
+const LANE_BLOCK = 8;
 
 export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): number {
   const remaining = after.remaining();
@@ -235,17 +352,26 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
   const enemy = (1 - side) as Side;
   // Every piece matters more as the army shrinks.
   const ownWeight = 1 + 12 / Math.max(1, remaining[side]);
-  // Guarding exposed pieces matters little in the opening (the back rank always sits near
-  // the edge) and becomes critical as the army shrinks.
-  const guard = Math.min(1, Math.max(0.12, (12 - remaining[side]) / 9));
+  const guard = guardFactor(remaining[side]);
   const enemyWeight = 1 + 6 / Math.max(1, remaining[enemy]);
   let score = 0;
   for (const p of after.pieces) {
     if (before[p.id].out) continue;
     const mine = p.owner === side;
     if (p.kind === 'K') {
-      // A fallen king only costs tempo: it respawns.
-      if (p.out) score += mine ? -8 : 6;
+      // A fallen king only costs tempo: it respawns at home.
+      if (p.out) {
+        score += mine ? -4 : 6;
+        continue;
+      }
+      const at = localOn(after, p.id);
+      if (!at || at.side === p.owner) continue;
+      // A king raiding the other camp: worth more the more victims lie below it.
+      const below = piecesOn(after, (1 - p.owner) as Side, at.side, true).filter(
+        (id) => localOn(after, id)!.l.z > at.l.z,
+      ).length;
+      const raid = KING_RAID + 1.5 * Math.min(below, 8);
+      score += mine ? raid : -raid;
       continue;
     }
     const v = PIECE_SPECS[p.kind].value + 3;
@@ -258,6 +384,7 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
       score += v * enemyWeight * (p.out ? 10 : 2.5 * risk);
     }
   }
+  score -= LANE_BLOCK * Math.min(2, laneBlockers(after, side).count);
   return score;
 }
 

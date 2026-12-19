@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DIFFICULTIES, planShot } from '../src/ai/planner';
-import { CPU } from '../src/world/layout';
+import { DIFFICULTIES, planShot, simulateShot } from '../src/ai/planner';
+import { CPU, PLAYER } from '../src/world/layout';
 import { TableWorld, initPhysics, type Rapier } from '../src/world/physics';
 
 let R: Rapier;
@@ -32,11 +32,29 @@ describe('CPU planner', () => {
 });
 
 describe('CPU tactics (つよい)', () => {
-  it('in the endgame it rescues exposed pieces or strikes with the king only', async () => {
+  const setup = async () => {
     const { Vector3 } = await import('three');
-    const { BOARD_FRAMES } = await import('../src/world/layout');
+    const { BOARD_FRAMES, boardUnder, toLocal } = await import('../src/world/layout');
     const tw = TableWorld.create(R);
     for (let i = 0; i < 90; i++) tw.step();
+    return { Vector3, BOARD_FRAMES, boardUnder, toLocal, tw };
+  };
+
+  it('opens the king lane on the first move or launches the king', async () => {
+    const { tw, BOARD_FRAMES, toLocal } = await setup();
+    const snap = tw.snapshot();
+    for (let seed = 1; seed < 4; seed++) {
+      const { shot } = planShot(R, snap, DIFFICULTIES.hard, seed);
+      const piece = tw.pieces[shot!.pieceId];
+      const l = toLocal(BOARD_FRAMES[CPU], tw.position(piece.id)!);
+      // The king (centre file) or the piece in front of it (the 5-7 pawn).
+      expect(Math.abs(l.x)).toBeLessThan(1);
+    }
+    tw.free();
+  });
+
+  it('in the endgame it retreats exposed pieces to the top rows or strikes with the king', async () => {
+    const { tw, Vector3, BOARD_FRAMES, boardUnder, toLocal } = await setup();
     const cpuPieces = tw.pieces.filter((p) => p.owner === CPU && p.kind !== 'K');
     const pawn = cpuPieces.find((p) => p.kind === 'P')!;
     const keep = new Set([pawn.id, cpuPieces.find((p) => p.kind === 'R')!.id, cpuPieces.find((p) => p.kind === 'G')!.id]);
@@ -46,10 +64,28 @@ describe('CPU tactics (つよい)', () => {
     const snap = tw.snapshot();
     for (let seed = 100; seed < 104; seed++) {
       const { shot } = planShot(R, snap, DIFFICULTIES.hard, seed);
-      const piece = tw.pieces[shot!.pieceId];
-      // Attacks use the king; any other piece is moved only to get it away from an edge.
-      if (piece.kind !== 'K') expect(shot!.power).toBeLessThan(0.45);
+      if (tw.pieces[shot!.pieceId].kind === 'K') continue;
+      // Any other piece is moved only to safety in the upper half of its own board.
+      const sim = TableWorld.fromSnapshot(R, snap);
+      simulateShot(sim, shot!);
+      const pos = sim.position(shot!.pieceId)!;
+      expect(boardUnder(pos)).toBe(CPU);
+      expect(toLocal(BOARD_FRAMES[CPU], pos).z).toBeLessThan(0);
+      sim.free();
     }
+    tw.free();
+  });
+
+  it('keeps raiding with its king once it sits in the enemy camp', async () => {
+    const { tw, Vector3, BOARD_FRAMES } = await setup();
+    const king = tw.pieces.find((p) => p.owner === CPU && p.kind === 'K')!;
+    const body = tw.body(king.id)!;
+    body.setTranslation(new Vector3(0, 1, -12).applyMatrix4(BOARD_FRAMES[PLAYER].matrix), true);
+    body.setRotation(BOARD_FRAMES[PLAYER].quaternion, true);
+    for (let i = 0; i < 120; i++) tw.step();
+    const snap = tw.snapshot();
+    const { shot } = planShot(R, snap, DIFFICULTIES.hard, 5);
+    expect(shot!.pieceId).toBe(king.id);
     tw.free();
   });
 });

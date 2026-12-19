@@ -255,6 +255,8 @@ export function configure(world: RAPIER.World): void {
   world.timestep = PHYSICS.timestep;
   world.lengthUnit = 100;
   world.numSolverIterations = 6;
+  // The default predictive-contact distance (2 cm here) lets a passing piece drag neighbours it never touches.
+  world.integrationParameters.normalizedPredictionDistance = 0.002;
 }
 
 export function pieceCollider(R: Rapier, spec: PieceSpec): RAPIER.ColliderDesc {
