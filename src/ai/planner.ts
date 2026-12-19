@@ -27,7 +27,7 @@ export interface Difficulty {
 export const DIFFICULTIES: Record<DifficultyKey, Difficulty> = {
   easy: { label: 'よわい', candidates: 6, robustTop: 0, robustSamples: 0, replyTop: 0, replies: 0, budgetMs: Infinity, angleNoise: 0.2, powerNoise: 0.06 },
   normal: { label: 'ふつう', candidates: 22, robustTop: 3, robustSamples: 2, replyTop: 0, replies: 0, budgetMs: Infinity, angleNoise: 0.05, powerNoise: 0.015 },
-  hard: { label: 'つよい', candidates: 36, robustTop: 5, robustSamples: 1, replyTop: 5, replies: 10, budgetMs: 1500, angleNoise: 0.015, powerNoise: 0.005 },
+  hard: { label: 'つよい', candidates: 36, robustTop: 5, robustSamples: 1, replyTop: 5, replies: 10, budgetMs: 1500, angleNoise: 0.005, powerNoise: 0.0015 },
 };
 
 export interface Shot {
@@ -326,7 +326,8 @@ function generateCandidates(
   const kingIntrudes = intruders.some((id) => tw.pieces[id].kind === 'K');
   // Endgame race: with the enemy nearly wiped out, tempo spent on defense is mostly wasted.
   if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.2 : 0.4) : 0.15]);
-  if (exposed.length > 0) weights.push(['retreat', (0.08 + 0.4 * guard) * (race ? 0.35 : 1)]);
+  // With the enemy king already inside, a retreat only wastes the move.
+  if (exposed.length > 0 && !kingIntrudes) weights.push(['retreat', (0.08 + 0.4 * guard) * (race ? 0.35 : 1)]);
   if (shooters.length > 0 && enemyTargets.length > 0) weights.push(['jump', 0.1]);
   if (book && enemyTargets.length > 0) weights.splice(0, weights.length, ['opener', 1]);
   const total = weights.reduce((a, [, w]) => a + w, 0);
@@ -380,10 +381,13 @@ function generateCandidates(
     if (category === 'perch') {
       // Only a jump that barely clears the gap lands softly enough to stay on the slope.
       const pieceId = kingOnOwn && (rand() < 0.7 || shooters.length === 0) ? king! : pick(shooters);
-      const goal = boardPoint(enemy, (rand() - 0.5) * 22, -10);
+      // Mostly land in line with an enemy piece, so the piece slides down into it and stays
+      // on the board; otherwise just settle high up for a sweep next turn.
+      const hit = rand() < 0.6;
+      const goal = hit ? tw.position(pick(enemyTargets))! : boardPoint(enemy, (rand() - 0.5) * 22, -10);
       const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.04;
       const min = minCrossingPower(tw, probe, pieceId, angle, enemy, crossingCache);
-      add({ pieceId, angle, power: min === null ? 0.62 : min + rand() * 0.015 });
+      add({ pieceId, angle, power: min === null ? 0.62 : min + rand() * (hit ? 0.04 : 0.015) });
       continue;
     }
     if (category === 'evict') {
@@ -494,29 +498,19 @@ const LANE_BLOCK = 8;
 
 /** Own pieces within this distance (cm) of each other can be swept off together. */
 const CLUSTER_RADIUS = 6;
-/** An enemy king within this distance (cm) on our board can reach a piece easily. */
-const KING_REACH = 16;
-
 /**
- * Extra risk (in piece-value units) that the plain edge danger misses: pieces close to an
- * enemy king sitting on our board, and pieces bunched together where one shot takes several.
+ * Risk of each own piece while the enemy king sits on our board: it can sweep from anywhere,
+ * so moving a piece around the board does not delay its loss.
  */
+const INVADED_RISK = 0.6;
+
+/** Extra risk (in piece-value units): own pieces bunched together, where one shot takes several. */
 function exposurePenalty(tw: TableWorld, side: Side): number {
   const own = tw.pieces
     .filter((p) => !p.out && p.owner === side && p.kind !== 'K')
     .map((p) => ({ v: PIECE_SPECS[p.kind].value + 3, at: localOn(tw, p.id) }))
     .filter((o): o is { v: number; at: { side: Side; l: Vector3 } } => o.at !== null && o.at.side === side);
-  const raiders = tw.pieces
-    .filter((p) => !p.out && p.owner !== side && p.kind === 'K')
-    .map((p) => localOn(tw, p.id))
-    .filter((o): o is { side: Side; l: Vector3 } => o !== null && o.side === side);
   let penalty = 0;
-  for (const o of own) {
-    for (const k of raiders) {
-      const d = Math.hypot(o.at.l.x - k.l.x, o.at.l.z - k.l.z);
-      if (d < KING_REACH) penalty += o.v * 0.35 * (1 - d / KING_REACH);
-    }
-  }
   for (let i = 0; i < own.length; i++) {
     for (let j = i + 1; j < own.length; j++) {
       const d = Math.hypot(own[i].at.l.x - own[j].at.l.x, own[i].at.l.z - own[j].at.l.z);
@@ -538,6 +532,7 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
   const ownWeight = 1 + 12 / Math.max(1, remaining[side]);
   const guard = guardFactor(remaining[side]);
   const enemyWeight = 1 + 6 / Math.max(1, remaining[enemy]);
+  const invaded = after.pieces.some((p) => !p.out && p.owner === enemy && p.kind === 'K' && localOn(after, p.id)?.side === side);
   let score = 0;
   for (const p of after.pieces) {
     if (before[p.id].out) continue;
@@ -563,7 +558,8 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
     }
     const v = PIECE_SPECS[p.kind].value + 3;
     const pos = after.position(p.id);
-    const risk = p.out || !pos ? 1 : danger(pos, p.owner);
+    const homeInvaded = mine && invaded && pos !== null && boardUnder(pos) === side;
+    const risk = p.out || !pos ? 1 : homeInvaded ? INVADED_RISK : danger(pos, p.owner);
     if (mine) {
       // An exposed piece is likely to be knocked off next turn: count it as nearly lost.
       score -= v * ownWeight * 12 * (p.out ? 1 : risk * guard);

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DIFFICULTIES, mulberry32, planShot, quickShot, simulateShot } from '../src/ai/planner';
+import { DIFFICULTIES, mulberry32, planShot, quickShot, scoreOutcome, simulateShot } from '../src/ai/planner';
 import { CPU, PLAYER } from '../src/world/layout';
 import { TableWorld, initPhysics, type Rapier } from '../src/world/physics';
 
@@ -109,6 +109,30 @@ describe('CPU tactics (つよい)', () => {
       expect(toLocal(BOARD_FRAMES[CPU], pos).z).toBeLessThan(0);
       sim.free();
     }
+    tw.free();
+  });
+
+  it('does not count a retreat as defence while the enemy king is already inside', async () => {
+    const { tw, Vector3, BOARD_FRAMES } = await setup();
+    const cpuPieces = tw.pieces.filter((p) => p.owner === CPU && p.kind !== 'K');
+    const pawn = cpuPieces.find((p) => p.kind === 'P')!;
+    const keep = new Set([pawn.id, cpuPieces.find((p) => p.kind === 'R')!.id, cpuPieces.find((p) => p.kind === 'G')!.id]);
+    for (const p of cpuPieces) if (!keep.has(p.id)) tw.removePiece(p.id);
+    const f = BOARD_FRAMES[CPU];
+    // The player's king sits in the top rows of the CPU board.
+    const raider = tw.body(tw.pieces.find((p) => p.owner === PLAYER && p.kind === 'K')!.id)!;
+    raider.setTranslation(new Vector3(8, 1, -12).applyMatrix4(f.matrix), true);
+    raider.setRotation(f.quaternion, true);
+    const place = (z: number) => {
+      tw.body(pawn.id)!.setTranslation(new Vector3(-12, 0.6, z).applyMatrix4(f.matrix), true);
+      tw.body(pawn.id)!.setRotation(f.quaternion, true);
+      for (let i = 0; i < 120; i++) tw.step();
+      return scoreOutcome(tw.pieces.map((p) => ({ out: p.out })), tw, CPU);
+    };
+    // Low in the camp versus tucked into the top rows: the same score.
+    expect(place(-11)).toBeCloseTo(place(14), 3);
+    const snap = tw.snapshot();
+    for (let seed = 200; seed < 203; seed++) expect(planShot(R, snap, HARD, seed).shot!.category).not.toBe('retreat');
     tw.free();
   });
 
