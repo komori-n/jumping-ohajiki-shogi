@@ -16,6 +16,7 @@ export class Hud {
   private readonly banner = $('turn-banner');
   private readonly power = $('power');
   private readonly powerFill = $('power-fill');
+  private readonly powerValue = $('power-value');
   private readonly thinkingEl = $('thinking');
   private readonly hint = $('hint');
   private readonly counts = [$('count-player'), $('count-cpu')];
@@ -76,7 +77,10 @@ export class Hud {
   setPower(p: number | null, charging = false): void {
     this.power.classList.toggle('hidden', p === null);
     this.power.classList.toggle('charging', charging);
-    if (p !== null) this.powerFill.style.height = `${Math.round(p * 100)}%`;
+    if (p !== null) {
+      this.powerFill.style.height = `${Math.round(p * 100)}%`;
+      this.powerValue.textContent = `${Math.round(p * 100)}%`;
+    }
   }
 
   thinking(on: boolean): void {

@@ -22,7 +22,7 @@ import { BOARD_FRAMES, type Side } from '../world/layout';
 import type { PieceMesh } from '../world/models/piece';
 
 /** Screen drag distance, as a fraction of the shorter screen side, that gives full power. */
-export const FULL_PULL_SCREEN = 0.3;
+export const FULL_PULL_SCREEN = 0.4;
 /** Length (cm) of the rubber band drawn at full power. */
 const BAND_LENGTH = 12;
 /** A finger within this fraction of the shorter screen side from an edge counts as at the edge. */
@@ -30,12 +30,8 @@ const EDGE_MARGIN = 0.06;
 /** Seconds of holding at the edge to charge from zero to full power. */
 const CHARGE_SECONDS = 1.0;
 const MIN_POWER = 0.04;
-/** Slow drags move the aim less than the finger (precision), down to this gain. */
-const MIN_GAIN = 0.35;
-/** Finger speed (px/ms) at and above which the aim follows the finger 1:1. */
-const FULL_GAIN_SPEED = 0.8;
 /** Gain while Shift is held (mouse fine adjustment). */
-const SHIFT_GAIN = 0.2;
+const SHIFT_GAIN = 0.25;
 
 export interface AimTarget {
   pieceId: number;
@@ -74,15 +70,17 @@ export class Slingshot {
   private lastPullSound = 0;
   private lastPredict = 0;
   private path: Vector3[] = [];
-  /** Screen position of the grabbed piece; power comes from the drag distance from here. */
+  /** Screen position of the grabbed piece; the aim point is this plus the drag vector. */
   private readonly grab = new Vector2();
+  /** Where the drag started: power comes from the drag distance from here, so touching a
+   * piece off-centre does not add power. */
+  private readonly touch = new Vector2();
   private readonly cancelZone: HTMLElement;
   private overCancel = false;
   /** Latest finger position (client px) and the virtual offset added while charging at an edge. */
   private readonly finger = new Vector2();
-  /** Real pointer position and time of the last move; `finger` is the damped virtual one. */
+  /** Real pointer position; `finger` is the virtual one (slower while Shift is held). */
   private readonly real = new Vector2();
-  private lastMoveTime = 0;
   private readonly extra = new Vector2();
   private charging = false;
 
@@ -161,15 +159,15 @@ export class Slingshot {
   /** Recomputes aim from the finger position plus the edge-charge offset. */
   private refresh(): void {
     if (!this.active) return;
-    const pull = this.finger.clone().sub(this.grab);
+    const pull = this.finger.clone().sub(this.touch);
     const len = pull.length();
     if (len > 1) {
       // Keep the charge offset aligned with the current pull direction.
       const dir = pull.divideScalar(len);
       this.extra.copy(dir.multiplyScalar(Math.max(0, this.extra.dot(dir))));
     }
-    const x = this.finger.x + this.extra.x;
-    const y = this.finger.y + this.extra.y;
+    const x = this.grab.x + this.finger.x - this.touch.x + this.extra.x;
+    const y = this.grab.y + this.finger.y - this.touch.y + this.extra.y;
     this.setPointerXY(x, y);
     const hit = new Vector3();
     if (!this.raycaster.ray.intersectPlane(this.plane, hit)) return;
@@ -187,7 +185,7 @@ export class Slingshot {
     if (this.active && !this.overCancel && this.power < 1) {
       const rect = this.dom.getBoundingClientRect();
       const margin = EDGE_MARGIN * Math.min(rect.width, rect.height);
-      const pull = this.finger.clone().sub(this.grab);
+      const pull = this.finger.clone().sub(this.touch);
       if (pull.length() > 12) {
         pull.normalize();
         const atEdge =
@@ -247,7 +245,7 @@ export class Slingshot {
     this.overCancel = false;
     this.finger.set(e.clientX, e.clientY);
     this.real.set(e.clientX, e.clientY);
-    this.lastMoveTime = e.timeStamp;
+    this.touch.set(e.clientX, e.clientY);
     this.extra.set(0, 0);
     this.charging = false;
     this.cancelZone.classList.remove('hidden', 'active');
@@ -277,17 +275,10 @@ export class Slingshot {
     }
     this.overCancel = this.isOverCancel(e);
     this.cancelZone.classList.toggle('active', this.overCancel);
-    // Precision: slow movements are scaled down so the aim can be nudged finely; fast
-    // movements follow the finger 1:1.
-    const dx = e.clientX - this.real.x;
-    const dy = e.clientY - this.real.y;
-    const dt = Math.max(1, e.timeStamp - this.lastMoveTime);
-    const speed = Math.hypot(dx, dy) / dt;
-    const gain = e.shiftKey ? SHIFT_GAIN : Math.min(1, MIN_GAIN + ((1 - MIN_GAIN) * speed) / FULL_GAIN_SPEED);
-    this.finger.x += dx * gain;
-    this.finger.y += dy * gain;
+    const gain = e.shiftKey ? SHIFT_GAIN : 1;
+    this.finger.x += (e.clientX - this.real.x) * gain;
+    this.finger.y += (e.clientY - this.real.y) * gain;
     this.real.set(e.clientX, e.clientY);
-    this.lastMoveTime = e.timeStamp;
     this.refresh();
   };
 

@@ -164,6 +164,15 @@ button {
   gap: 6px;
 }
 
+.power-value {
+  min-width: 3.2em;
+  text-align: center;
+  font-weight: 900;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 8px rgba(0, 0, 0, 0.8);
+}
+
 .power-label {
   font-weight: 900;
   letter-spacing: 0.15em;

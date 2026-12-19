@@ -172,3 +172,45 @@ export function glowSprite(): Texture {
   ctx.fillRect(0, 0, S, S);
   return toTexture(c, false);
 }
+
+/** Gold crown on a transparent background, outlined in the owner colour (king marker). */
+export function crownTexture(outline: string): Texture {
+  const S = 128;
+  const [c, ctx] = canvas(S, S);
+  const pts: [number, number][] = [
+    [14, 92], [8, 34], [38, 62], [64, 18], [90, 62], [120, 34], [114, 92],
+  ];
+  const path = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+    ctx.closePath();
+  };
+  ctx.lineJoin = 'round';
+  path();
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = outline;
+  ctx.stroke();
+  const g = ctx.createLinearGradient(0, 18, 0, 108);
+  g.addColorStop(0, '#fff6a8');
+  g.addColorStop(0.5, '#ffd21f');
+  g.addColorStop(1, '#ff9d00');
+  path();
+  ctx.fillStyle = g;
+  ctx.fill();
+  // Band and jewels.
+  ctx.fillStyle = outline;
+  ctx.fillRect(12, 92, 104, 18);
+  ctx.fillStyle = '#ffd21f';
+  ctx.fillRect(16, 95, 96, 12);
+  for (const [x, y, r] of [[64, 18, 8], [8, 34, 7], [120, 34, 7], [64, 70, 9]] as const) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = outline;
+    ctx.stroke();
+  }
+  return toTexture(c);
+}

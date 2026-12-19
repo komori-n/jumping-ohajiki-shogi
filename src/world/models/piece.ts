@@ -1,15 +1,21 @@
 import {
+  AdditiveBlending,
   BufferGeometry,
   Color,
+  DoubleSide,
   Float32BufferAttribute,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
+  RingGeometry,
+  Sprite,
+  SpriteMaterial,
   type Texture,
 } from 'three';
 import { PIECE_SPECS, frontLabel, type PieceKind } from '../../game/pieces';
 import type { Side } from '../layout';
 import { faceSlope, halfThickness, pieceOutline } from '../pieceShape';
-import { pieceFaceTexture } from '../textures';
+import { crownTexture, pieceFaceTexture } from '../textures';
 
 export const OWNER_COLORS: Record<Side, Color> = {
   0: new Color('#ff2fa8'),
@@ -116,6 +122,9 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
   private readonly sideMat: MeshStandardMaterial;
   private readonly faceMats: MeshStandardMaterial[];
   private glow = 0;
+  /** King only: a floating crown kept upright above the piece (add it to the scene). */
+  readonly crown: Sprite | null = null;
+  private readonly aura: Mesh<RingGeometry, MeshBasicMaterial> | null = null;
 
   constructor(pieceId: number, kind: PieceKind, owner: Side) {
     const spec = PIECE_SPECS[kind];
@@ -141,6 +150,44 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
     this.faceMats = [top, bottom];
     this.castShadow = true;
     this.receiveShadow = true;
+    if (kind === 'K') {
+      this.crown = new Sprite(
+        new SpriteMaterial({ map: crownTexture(`#${OWNER_COLORS[owner].getHexString()}`), depthWrite: false }),
+      );
+      this.crown.scale.set(3.4, 3.4, 1);
+      // Drawn above its anchor in screen space, so it never covers the piece's face.
+      this.crown.center.set(0.5, -0.45);
+      this.crown.renderOrder = 2;
+      // Gold ring around the base, in the piece's own frame so it lies on the board.
+      this.aura = new Mesh(
+        new RingGeometry(spec.width * 0.75, spec.width * 1.05, 40),
+        new MeshBasicMaterial({ color: '#ffd21f', transparent: true, opacity: 0.8, blending: AdditiveBlending, depthWrite: false, side: DoubleSide }),
+      );
+      this.aura.rotation.x = -Math.PI / 2;
+      this.aura.position.y = -halfThickness(spec, 0) + 0.05;
+      this.add(this.aura);
+    }
+  }
+
+  /** Animates the king marker; call after the piece transform is updated. */
+  updateMarker(time: number): void {
+    if (!this.crown || !this.aura) return;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4);
+    this.crown.visible = this.visible;
+    this.crown.position.copy(this.position);
+    this.crown.position.y += 1.2;
+    this.crown.center.y = -0.45 - Math.sin(time * 2.5) * 0.12;
+    const s = 2.8 + pulse * 0.35;
+    this.crown.scale.set(s, s, 1);
+    this.aura.material.opacity = 0.45 + pulse * 0.45;
+    this.aura.scale.setScalar(1 + pulse * 0.12);
+  }
+
+  dispose(): void {
+    for (const mat of this.material) mat.dispose();
+    this.crown?.material.dispose();
+    this.aura?.geometry.dispose();
+    this.aura?.material.dispose();
   }
 
   /** 0..1 highlight for selectable / selected pieces. */

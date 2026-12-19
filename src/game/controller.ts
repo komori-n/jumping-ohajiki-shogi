@@ -72,6 +72,7 @@ export class Game {
     for (let i = 0; i < 90; i++) this.tw.step();
     this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.owner));
     this.pieceGroup.add(...this.meshes);
+    for (const m of this.meshes) if (m.crown) this.pieceGroup.add(m.crown);
     this.syncMeshes();
     this.cpu = new CpuPlayer(difficulty);
     this.hud.showGame();
@@ -86,6 +87,7 @@ export class Game {
     this.tw = TableWorld.create(this.R);
     this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.owner));
     this.pieceGroup.add(...this.meshes);
+    for (const m of this.meshes) if (m.crown) this.pieceGroup.add(m.crown);
     this.syncMeshes();
     this.phase = 'idle';
   }
@@ -102,7 +104,8 @@ export class Game {
     this.tw = null;
     for (const m of this.meshes) {
       this.pieceGroup.remove(m);
-      for (const mat of m.material) mat.dispose();
+      if (m.crown) this.pieceGroup.remove(m.crown);
+      m.dispose();
     }
     this.meshes = [];
     this.prevVel.clear();
@@ -242,6 +245,7 @@ export class Game {
       const r = body.rotation();
       mesh.position.set(t.x, t.y, t.z);
       mesh.quaternion.set(r.x, r.y, r.z, r.w);
+      mesh.updateMarker(this.time);
     }
   }
 
@@ -309,6 +313,7 @@ export class Game {
     const piece = tw.pieces[id];
     const mesh = this.meshes[id];
     mesh.visible = false;
+    if (mesh.crown) mesh.crown.visible = false;
     const owner = piece.owner;
     at.y = Math.max(at.y, 1);
     this.particles.burst(at, { count: 160, colors: RAINBOW, speed: 70, size: 2.2, life: 1.3, gravity: 60, drag: 1.2, bias: new Vector3(0, 30, 0) });
