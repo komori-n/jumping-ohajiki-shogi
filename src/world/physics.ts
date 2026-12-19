@@ -6,14 +6,14 @@ import {
   BOARD_FRAMES,
   FLOOR_Y,
   KOMADAI,
-  KOMADAI_HEIGHT,
+  KOMADAI_WAIST,
   boardUnder,
   komadaiPositions,
   legLocalPositions,
   squareLocal,
   type Side,
 } from './layout';
-import { pieceHullPoints } from './pieceShape';
+import { pieceHullPoints, restHeight, restRotation } from './pieceShape';
 
 export type Rapier = typeof RAPIER;
 
@@ -27,8 +27,8 @@ export function initPhysics(): Promise<Rapier> {
 export const PHYSICS = {
   gravity: 981,
   timestep: 1 / 120,
-  pieceFriction: 0.8,
-  surfaceFriction: 0.8,
+  pieceFriction: 0.55,
+  surfaceFriction: 0.55,
   restitution: 0.2,
   density: 0.6,
   /** Launch speed (cm/s) at full power. */
@@ -79,7 +79,7 @@ export class TableWorld {
       for (const placement of INITIAL_PLACEMENT) {
         const spec = PIECE_SPECS[placement.kind];
         const local = squareLocal(placement.file, placement.rank);
-        local.y = spec.thickness / 2 + 0.01;
+        local.y = restHeight(spec) + 0.01;
         const pos = local.applyMatrix4(frame.matrix);
         const state: PieceState = {
           id: pieces.length,
@@ -88,7 +88,7 @@ export class TableWorld {
           out: false,
         };
         pieces.push(state);
-        tw.addPieceBody(state, pos, frame.quaternion);
+        tw.addPieceBody(state, pos, frame.quaternion.clone().multiply(restRotation(spec)));
       }
     }
     return tw;
@@ -227,7 +227,7 @@ export class TableWorld {
         const score = Math.abs(file - 5) + (9 - rank) * 1.1;
         if (score >= bestScore) continue;
         const local = squareLocal(file, rank);
-        local.y = spec.thickness / 2 + 0.3;
+        local.y = restHeight(spec) + 0.3;
         const pos = local.applyMatrix4(frame.matrix);
         if (others.every((o) => o.distanceTo(pos) > 3.4)) {
           best = pos;
@@ -237,7 +237,7 @@ export class TableWorld {
     }
     if (!best) return false;
     king.out = false;
-    this.addPieceBody(king, best, frame.quaternion);
+    this.addPieceBody(king, best, frame.quaternion.clone().multiply(restRotation(spec)));
     return true;
   }
 
@@ -302,36 +302,36 @@ export function buildTable(R: Rapier, world: RAPIER.World): void {
       PHYSICS.surfaceFriction,
     );
     for (const leg of legLocalPositions()) {
-      addBox(
-        R,
-        world,
-        new Vector3(BOARD.legSize / 2, BOARD.legLength / 2, BOARD.legSize / 2),
-        leg.clone().applyMatrix4(frame.matrix),
-        frame.quaternion,
-        PHYSICS.surfaceFriction,
+      const c = leg.clone().applyMatrix4(frame.matrix);
+      world.createCollider(
+        R.ColliderDesc.cylinder(BOARD.legLength / 2, 2.6)
+          .setTranslation(c.x, c.y, c.z)
+          .setRotation(frame.quaternion)
+          .setFriction(PHYSICS.surfaceFriction)
+          .setRestitution(PHYSICS.restitution),
       );
     }
   }
-  // Komadai lie on their side: two square plates joined by a waisted column along x.
-  const half = KOMADAI_HEIGHT / 2;
+  // Komadai lie on their side: two square plates joined by an hourglass column along x.
+  const half = KOMADAI.plateSize / 2;
+  const alongX = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2);
   for (const base of komadaiPositions()) {
     for (const sign of [1, -1]) {
       addBox(
         R,
         world,
-        new Vector3(KOMADAI.plate / 2, half, half),
-        new Vector3(base.x + sign * (KOMADAI.length / 2 - KOMADAI.plate / 2), half, base.z),
+        new Vector3(KOMADAI.plateThickness / 2, half, half),
+        new Vector3(base.x + sign * (KOMADAI.length / 2 - KOMADAI.plateThickness / 2), half, base.z),
         identity,
         PHYSICS.surfaceFriction,
       );
     }
-    addBox(
-      R,
-      world,
-      new Vector3(KOMADAI.length / 2 - KOMADAI.plate, KOMADAI.waist, KOMADAI.waist),
-      new Vector3(base.x, half, base.z),
-      identity,
-      PHYSICS.surfaceFriction,
+    world.createCollider(
+      R.ColliderDesc.cylinder(KOMADAI.length / 2 - KOMADAI.plateThickness, KOMADAI_WAIST)
+        .setTranslation(base.x, half, base.z)
+        .setRotation(alongX)
+        .setFriction(PHYSICS.surfaceFriction)
+        .setRestitution(PHYSICS.restitution),
     );
   }
 }

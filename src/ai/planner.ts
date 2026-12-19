@@ -2,22 +2,27 @@ import { Vector3 } from 'three';
 import { PIECE_SPECS } from '../game/pieces';
 import { decideOutcome } from '../game/rules';
 import { BOARD, BOARD_FRAMES, CPU, boardUnder, toLocal, type Side } from '../world/layout';
-import { TableWorld, surfaceDirection, type Rapier, type WorldSnapshot } from '../world/physics';
+import { TableWorld, quat, surfaceDirection, vec, type Rapier, type WorldSnapshot } from '../world/physics';
+import { TrajectoryProbe } from '../game/predict';
 
 export type DifficultyKey = 'easy' | 'normal' | 'hard';
 
 export interface Difficulty {
   label: string;
+  /** Number of candidate shots simulated. */
   candidates: number;
+  /** The best `robustTop` candidates are re-simulated `robustSamples` times with noise. */
+  robustTop: number;
+  robustSamples: number;
   /** Execution noise applied after planning. */
   angleNoise: number;
   powerNoise: number;
 }
 
 export const DIFFICULTIES: Record<DifficultyKey, Difficulty> = {
-  easy: { label: 'よわい', candidates: 8, angleNoise: 0.16, powerNoise: 0.05 },
-  normal: { label: 'ふつう', candidates: 28, angleNoise: 0.05, powerNoise: 0.02 },
-  hard: { label: 'つよい', candidates: 72, angleNoise: 0.012, powerNoise: 0.006 },
+  easy: { label: 'よわい', candidates: 6, robustTop: 0, robustSamples: 0, angleNoise: 0.2, powerNoise: 0.06 },
+  normal: { label: 'ふつう', candidates: 22, robustTop: 3, robustSamples: 2, angleNoise: 0.05, powerNoise: 0.015 },
+  hard: { label: 'つよい', candidates: 36, robustTop: 6, robustSamples: 3, angleNoise: 0.015, powerNoise: 0.005 },
 };
 
 export interface Shot {
@@ -59,10 +64,6 @@ export function shotDirection(tw: TableWorld, shot: Shot): Vector3 | null {
   return surfaceDirection(side, shot.angle);
 }
 
-function kingId(tw: TableWorld, side: Side): number {
-  return tw.pieces.findIndex((p) => p.kind === 'K' && p.owner === side);
-}
-
 /** In-plane angle from a piece toward a world target, measured on the piece's board. */
 function angleToward(tw: TableWorld, pieceId: number, target: Vector3): number | null {
   const pos = tw.position(pieceId);
@@ -75,34 +76,103 @@ function angleToward(tw: TableWorld, pieceId: number, target: Vector3): number |
   return Math.atan2(b.x - a.x, -(b.z - a.z));
 }
 
-/** A random enemy piece (non-king preferred) used as an aiming target. */
+/** Random enemy non-king piece, preferring ones close to an edge (easy to knock off). */
 function pickTarget(tw: TableWorld, enemy: Side, rand: () => number): Vector3 | null {
-  const targets = tw.pieces.filter((p) => !p.out && p.owner === enemy && p.kind !== 'K');
-  if (targets.length === 0) return tw.position(kingId(tw, enemy));
-  return tw.position(targets[Math.floor(rand() * targets.length)].id);
+  const targets = tw.pieces
+    .filter((p) => !p.out && p.owner === enemy && p.kind !== 'K')
+    .map((p) => tw.position(p.id))
+    .filter((p): p is Vector3 => p !== null && boardUnder(p) !== null);
+  if (targets.length === 0) return null;
+  const weights = targets.map((p) => 1 / (1 + edgeDistance(p)));
+  let r = rand() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < targets.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return targets[i];
+  }
+  return targets[targets.length - 1];
 }
 
-function generateCandidates(tw: TableWorld, side: Side, count: number, rand: () => number): Shot[] {
+/**
+ * Finds a power that makes the piece touch down `shortBy` cm before `target` (measured along
+ * the horizontal shot direction), using the single-piece trajectory probe.
+ */
+function aimPower(
+  tw: TableWorld,
+  probe: TrajectoryProbe,
+  pieceId: number,
+  angle: number,
+  target: Vector3,
+  shortBy: number,
+): number | null {
+  const body = tw.body(pieceId);
+  if (!body) return null;
+  const pos = vec(body.translation());
+  const side = boardUnder(pos);
+  if (side === null) return null;
+  const dir = surfaceDirection(side, angle);
+  const flat = new Vector3(dir.x, 0, dir.z).normalize();
+  const rot = quat(body.rotation());
+  const kind = tw.pieces[pieceId].kind;
+  let lo = 0.3;
+  let hi = 1.0;
+  for (let i = 0; i < 8; i++) {
+    const mid = (lo + hi) / 2;
+    const path = probe.predict(kind, pos, rot, side, dir, mid);
+    const end = path[path.length - 1];
+    const d = end.clone().sub(target).dot(flat) + shortBy;
+    if (d < 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+function generateCandidates(
+  tw: TableWorld,
+  probe: TrajectoryProbe,
+  side: Side,
+  count: number,
+  rand: () => number,
+): Shot[] {
   const mine = flickablePieces(tw, side);
-  const nonKing = mine.filter((id) => tw.pieces[id].kind !== 'K');
-  const pool = nonKing.length > 0 ? nonKing : mine;
   const enemy = (1 - side) as Side;
   const shots: Shot[] = [];
-  if (pool.length === 0) return shots;
+  if (mine.length === 0) return shots;
+  const onOwn = mine.filter((id) => boardUnder(tw.position(id)!) === side);
+  const onEnemy = mine.filter((id) => boardUnder(tw.position(id)!) !== side);
+  const king = mine.find((id) => tw.pieces[id].kind === 'K');
+  const pick = (ids: number[]) => ids[Math.floor(rand() * ids.length)];
+  // Own pieces close to the low outer edge are at risk.
+  const exposed = onOwn.filter((id) => {
+    if (tw.pieces[id].kind === 'K') return false;
+    const local = toLocal(BOARD_FRAMES[side], tw.position(id)!);
+    return local.z > BOARD.depth / 2 - 7;
+  });
+
   for (let i = 0; i < count; i++) {
-    const pieceId = pool[Math.floor(rand() * pool.length)];
-    const pos = tw.position(pieceId)!;
-    const onOwnBoard = boardUnder(pos) === side;
+    const roll = rand();
     const target = pickTarget(tw, enemy, rand);
-    let angle = target ? (angleToward(tw, pieceId, target) ?? 0) : 0;
-    angle += (rand() - 0.5) * 0.4;
-    let power: number;
-    if (onOwnBoard) {
-      // Most shots aim at the jump window; a few try wild power.
-      power = rand() < 0.8 ? 0.6 + rand() * 0.14 : 0.4 + rand() * 0.6;
-    } else {
-      power = 0.12 + rand() * 0.45;
+    if (roll < 0.15 && exposed.length > 0) {
+      // Defense: nudge an exposed piece a little up the slope.
+      shots.push({ pieceId: pick(exposed), angle: (rand() - 0.5) * 0.5, power: 0.18 + rand() * 0.17 });
+      continue;
     }
+    if (roll < 0.3 && onEnemy.length > 0 && target) {
+      // A piece already in the enemy camp: slide it into a nearby target.
+      const pieceId = pick(onEnemy);
+      const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.15;
+      shots.push({ pieceId, angle, power: 0.15 + rand() * 0.4 });
+      continue;
+    }
+    if (onOwn.length === 0 || !target) {
+      shots.push({ pieceId: pick(mine), angle: (rand() - 0.5) * 0.6, power: 0.3 + rand() * 0.6 });
+      continue;
+    }
+    // Attack: jump at a target, often with the king (it respawns, so it is a cheap striker).
+    const useKing = king !== undefined && onOwn.includes(king) && rand() < 0.35;
+    const shooters = onOwn.filter((id) => tw.pieces[id].kind !== 'K');
+    const pieceId = useKing || shooters.length === 0 ? (king ?? pick(onOwn)) : pick(shooters);
+    const angle = (angleToward(tw, pieceId, target) ?? 0) + (rand() - 0.5) * 0.08;
+    const power = aimPower(tw, probe, pieceId, angle, target, 1 + rand() * 6) ?? 0.65;
     shots.push({ pieceId, angle, power });
   }
   return shots;
@@ -110,11 +180,10 @@ function generateCandidates(tw: TableWorld, side: Side, count: number, rand: () 
 
 interface Summary {
   out: boolean;
-  pos: Vector3 | null;
 }
 
 function summarize(tw: TableWorld): Summary[] {
-  return tw.pieces.map((p) => ({ out: p.out, pos: tw.position(p.id) }));
+  return tw.pieces.map((p) => ({ out: p.out }));
 }
 
 /** Simulates a shot to rest (or a time limit) and resolves outs and flips. */
@@ -151,7 +220,7 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
     const mine = p.owner === side;
     if (p.kind === 'K') {
       // A fallen king only costs tempo: it respawns.
-      if (p.out) score += mine ? -4 : 4;
+      if (p.out) score += mine ? -10 : 6;
       continue;
     }
     const v = PIECE_SPECS[p.kind].value + 2;
@@ -159,9 +228,9 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
       score += mine ? -v * 8 : v * 10;
       continue;
     }
-    // Pieces near an edge are about to fall.
+    // Pieces far from the edges are safe; ones near an edge are about to fall.
     const pos = after.position(p.id);
-    if (pos) score += Math.max(0, 4 - edgeDistance(pos)) * (mine ? -2 : 1.5);
+    if (pos) score += Math.min(edgeDistance(pos), 10) * (mine ? 1.2 : -1.0);
   }
   return score;
 }
@@ -172,7 +241,10 @@ export interface PlanResult {
   evaluated: number;
 }
 
-/** Picks the best of `difficulty.candidates` random shots by simulating each from `snap`. */
+/**
+ * Picks a shot: simulates candidates from `snap`, then re-simulates the best ones with the
+ * difficulty's execution noise and keeps the most reliable.
+ */
 export function planShot(
   R: Rapier,
   snap: WorldSnapshot,
@@ -183,21 +255,33 @@ export function planShot(
   const rand = mulberry32(seed);
   const base = TableWorld.fromSnapshot(R, snap);
   const before = summarize(base);
-  const candidates = generateCandidates(base, side, difficulty.candidates, rand);
+  const probe = new TrajectoryProbe(R);
+  const candidates = generateCandidates(base, probe, side, difficulty.candidates, rand);
+  probe.free();
   base.free();
-  let best: Shot | null = null;
-  let bestScore = -Infinity;
-  for (const shot of candidates) {
+  const evaluate = (shot: Shot): number => {
     const tw = TableWorld.fromSnapshot(R, snap);
     simulateShot(tw, shot);
     const s = scoreOutcome(before, tw, side);
     tw.free();
-    if (s > bestScore) {
-      bestScore = s;
-      best = shot;
-    }
+    return s;
+  };
+  let scored = candidates.map((shot) => ({ shot, score: evaluate(shot) }));
+  let evaluated = scored.length;
+  scored.sort((a, b) => b.score - a.score);
+  if (difficulty.robustTop > 0 && difficulty.robustSamples > 0) {
+    const top = scored.slice(0, difficulty.robustTop).map(({ shot, score }) => {
+      let total = score;
+      for (let i = 0; i < difficulty.robustSamples; i++) {
+        total += evaluate(jitterShot(shot, difficulty, rand));
+        evaluated++;
+      }
+      return { shot, score: total / (difficulty.robustSamples + 1) };
+    });
+    scored = top.sort((a, b) => b.score - a.score);
   }
-  return { shot: best, score: bestScore, evaluated: candidates.length };
+  const best = scored[0];
+  return { shot: best?.shot ?? null, score: best?.score ?? -Infinity, evaluated };
 }
 
 /** Applies execution noise according to difficulty. */

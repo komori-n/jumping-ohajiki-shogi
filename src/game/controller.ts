@@ -179,7 +179,7 @@ export class Game {
     const pos = vec(body.translation());
     const side = boardUnder(pos);
     if (side === null) return [];
-    return this.probe.predict(tw.pieces[pieceId].kind, pos, quat(body.rotation()), side, dir, power, true);
+    return this.probe.predict(tw.pieces[pieceId].kind, pos, quat(body.rotation()), side, dir, power);
   }
 
   aimPower(p: number | null): void {
@@ -312,7 +312,7 @@ export class Game {
     this.sfx.knockout();
     this.rig.shake(1.5);
     if (piece.kind === 'K') {
-      this.popups.show(owner === PLAYER ? '王将 落下! 復活するぞ' : '玉将 落下! 復活するぞ', 'info', at);
+      this.popups.show(owner === PLAYER ? '王将 ダウン!' : '玉将 ダウン!', 'info', at);
     } else if (tw.remaining()[owner] === 0) {
       this.popups.show(owner === PLAYER ? '全滅…!!' : 'ラスト撃破!!', 'danger', at);
       this.popups.flash('#ffe600');
@@ -342,7 +342,7 @@ export class Game {
       this.syncMeshes();
       const at = mesh.position.clone();
       this.particles.burst(at, { count: 120, colors: [OWNER_COLORS[side], '#ffffff', '#ffe600'], speed: 40, size: 1.8, life: 1.0, bias: new Vector3(0, 30, 0) });
-      this.popups.show('王 復活!', 'flip', at, 300);
+      this.popups.show(side === PLAYER ? '王将 再臨!!' : '玉将 再臨!!', 'flip', at, 300);
       this.sfx.flip();
     }
     return any;

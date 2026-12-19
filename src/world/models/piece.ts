@@ -8,7 +8,7 @@ import {
 } from 'three';
 import { PIECE_SPECS, frontLabel, type PieceKind } from '../../game/pieces';
 import type { Side } from '../layout';
-import { pieceOutline } from '../pieceShape';
+import { faceSlope, halfThickness, pieceOutline } from '../pieceShape';
 import { pieceFaceTexture } from '../textures';
 
 export const OWNER_COLORS: Record<Side, Color> = {
@@ -39,13 +39,14 @@ function faceTexture(kind: PieceKind, label: string, promoted: boolean, owner: S
   return t;
 }
 
-/** Prism geometry with groups: 0 = sides, 1 = top (front face), 2 = bottom (back face). */
+/** Tapered wedge geometry with groups: 0 = sides, 1 = top (front face), 2 = bottom (back face). */
 export function pieceGeometry(kind: PieceKind): BufferGeometry {
   const cached = geometryCache.get(kind);
   if (cached) return cached;
   const spec = PIECE_SPECS[kind];
   const outline = pieceOutline(spec);
-  const half = spec.thickness / 2;
+  const slope = faceSlope(spec);
+  const faceNormalLen = Math.sqrt(1 + slope * slope);
   const w = spec.width;
   const l = spec.length;
   const pos: number[] = [];
@@ -64,13 +65,15 @@ export function pieceGeometry(kind: PieceKind): BufferGeometry {
     const len = Math.hypot(ex, ez);
     const nx = -ez / len;
     const nz = ex / len;
+    const ha = halfThickness(spec, a.z);
+    const hb = halfThickness(spec, b.z);
     const quad = [
-      [a.x, half, a.z, 0, 1],
-      [a.x, -half, a.z, 0, 0],
-      [b.x, -half, b.z, 1, 0],
-      [a.x, half, a.z, 0, 1],
-      [b.x, -half, b.z, 1, 0],
-      [b.x, half, b.z, 1, 1],
+      [a.x, ha, a.z, 0, 1],
+      [a.x, -ha, a.z, 0, 0],
+      [b.x, -hb, b.z, 1, 0],
+      [a.x, ha, a.z, 0, 1],
+      [b.x, -hb, b.z, 1, 0],
+      [b.x, hb, b.z, 1, 1],
     ];
     for (const [x, y, z, u, v] of quad) {
       pos.push(x, y, z);
@@ -81,17 +84,17 @@ export function pieceGeometry(kind: PieceKind): BufferGeometry {
   geo.addGroup(start, n * 6, 0);
   start = n * 6;
   // Top and bottom faces (fan from vertex 0; the pentagon is convex).
-  for (const [y, sign, group] of [
-    [half, 1, 1],
-    [-half, -1, 2],
+  for (const [sign, group] of [
+    [1, 1],
+    [-1, 2],
   ] as const) {
     let count = 0;
     for (let i = 1; i < n - 1; i++) {
       const tri = sign > 0 ? [0, i, i + 1] : [0, i + 1, i];
       for (const k of tri) {
         const p = outline[k];
-        pos.push(p.x, y, p.z);
-        nrm.push(0, sign, 0);
+        pos.push(p.x, sign * halfThickness(spec, p.z), p.z);
+        nrm.push(0, sign / faceNormalLen, -slope / faceNormalLen);
         const u = sign > 0 ? (p.x + w / 2) / w : (w / 2 - p.x) / w;
         uv.push(u, (l / 2 - p.z) / l);
         count++;

@@ -1,6 +1,5 @@
-import { Vector3, type PerspectiveCamera } from 'three';
+import { MOUSE, TOUCH, Vector3, type PerspectiveCamera } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { TABLE_CENTER } from '../world/layout';
 
 export type ViewName = 'player' | 'side' | 'top' | 'enemy';
 
@@ -15,10 +14,13 @@ interface ViewSpec {
 
 const VIEWS: Record<ViewName, ViewSpec> = {
   player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 3), fitW: 46, fitH: 100 },
-  side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 20, 0), fitW: 100, fitH: 60 },
+  side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 18, 0), fitW: 125, fitH: 70 },
   top: { dir: new Vector3(0, 150, 4).normalize(), target: new Vector3(0, 15, 0), fitW: 46, fitH: 96 },
   enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -3), fitW: 46, fitH: 100 },
 };
+
+/** Camera distance (cm) while chasing a flicked piece. */
+const CHASE_DISTANCE = 62;
 
 export const VIEW_ORDER: ViewName[] = ['player', 'side', 'top', 'enemy'];
 
@@ -29,6 +31,7 @@ export class CameraRig {
   private goalTarget: Vector3 | null = null;
   private follow: (() => Vector3 | null) | null = null;
   private shakeAmp = 0;
+  private readonly followOffset = new Vector3();
   private readonly saved = new Vector3();
   view: ViewName = 'player';
 
@@ -42,7 +45,11 @@ export class CameraRig {
     this.controls.minDistance = 20;
     this.controls.maxDistance = 260;
     this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.controls.enablePan = false;
+    // One finger / left drag moves the camera; two fingers / right drag rotate and zoom.
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.mouseButtons = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE };
+    this.controls.touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
     camera.position.copy(this.viewPosition('player'));
     this.controls.target.copy(VIEWS.player.target);
   }
@@ -68,10 +75,19 @@ export class CameraRig {
     return next;
   }
 
-  /** Smoothly keep `source()` in view; pass null to stop following. */
+  /**
+   * Chase `source()` (the flicked piece) keeping the current viewing direction at a close
+   * distance; pass null to stop following and return to the current preset view.
+   */
   setFollow(source: (() => Vector3 | null) | null): void {
     this.follow = source;
-    if (!source) this.setView(this.view);
+    if (source) {
+      const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+      dir.y = Math.max(dir.y, 0.55);
+      this.followOffset.copy(dir.normalize()).multiplyScalar(CHASE_DISTANCE);
+    } else {
+      this.setView(this.view);
+    }
   }
 
   /** Swoop toward a point (used for dramatic moments). */
@@ -93,8 +109,9 @@ export class CameraRig {
     if (this.follow) {
       const p = this.follow();
       if (p) {
-        const blended = p.clone().lerp(TABLE_CENTER, 0.35);
-        this.controls.target.lerp(blended, k);
+        const kf = 1 - Math.exp(-dt * 6);
+        this.controls.target.lerp(p, kf);
+        this.camera.position.lerp(p.clone().add(this.followOffset), kf * 0.6);
       }
     } else if (this.goalTarget && this.goalPos) {
       this.controls.target.lerp(this.goalTarget, k);

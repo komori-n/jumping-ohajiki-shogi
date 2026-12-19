@@ -21,8 +21,10 @@ import {
 import { BOARD_FRAMES, type Side } from '../world/layout';
 import type { PieceMesh } from '../world/models/piece';
 
-/** Drag distance (cm on the board plane) that gives full power. */
-export const MAX_PULL = 14;
+/** Screen drag distance, as a fraction of the shorter screen side, that gives full power. */
+export const FULL_PULL_SCREEN = 0.3;
+/** Length (cm) of the rubber band drawn at full power. */
+const BAND_LENGTH = 12;
 const MIN_POWER = 0.04;
 
 export interface AimTarget {
@@ -61,12 +63,17 @@ export class Slingshot {
   private lastPullSound = 0;
   private lastPredict = 0;
   private path: Vector3[] = [];
+  /** Screen position of the grabbed piece; power comes from the drag distance from here. */
+  private readonly grab = new Vector2();
+  private readonly cancelZone: HTMLElement;
+  private overCancel = false;
 
   private readonly guide = new Group();
   private readonly arrow: Group;
   private readonly arrowMat = new MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0.95 });
   private readonly band: Line;
   private readonly dots: Mesh[] = [];
+  private readonly landing: Mesh;
 
   constructor(
     private readonly dom: HTMLElement,
@@ -96,7 +103,15 @@ export class Slingshot {
       this.dots.push(d);
       this.guide.add(d);
     }
-    this.guide.add(this.arrow, this.band);
+    this.landing = new Mesh(
+      new CylinderGeometry(1.8, 1.8, 0.12, 32),
+      new MeshBasicMaterial({ color: '#ffe600', transparent: true, opacity: 0.75, blending: AdditiveBlending }),
+    );
+    this.guide.add(this.arrow, this.band, this.landing);
+    this.cancelZone = document.createElement('div');
+    this.cancelZone.className = 'cancel-zone hidden';
+    this.cancelZone.textContent = '✕ ここで離すとキャンセル';
+    document.body.appendChild(this.cancelZone);
     this.guide.visible = false;
     scene.add(this.guide);
 
@@ -127,7 +142,7 @@ export class Slingshot {
     if (hits.length > 0) return targets.find((t) => t.mesh === hits[0].object) ?? null;
     // Generous touch target: nearest piece within a small screen radius.
     let best: AimTarget | null = null;
-    let bestD = 0.07;
+    let bestD = 0.035;
     for (const t of targets) {
       const p = t.mesh.position.clone().project(this.camera);
       const d = Math.hypot(p.x - this.ndc.x, (p.y - this.ndc.y) * 0.6);
@@ -152,37 +167,55 @@ export class Slingshot {
     this.path = [];
     this.lastPredict = 0;
     this.guide.visible = true;
-    this.updateGuide(target.mesh.position.clone());
+    const p = target.mesh.position.clone().project(this.camera);
+    const rect = this.dom.getBoundingClientRect();
+    this.grab.set(rect.left + (p.x * 0.5 + 0.5) * rect.width, rect.top + (-p.y * 0.5 + 0.5) * rect.height);
+    this.overCancel = false;
+    this.cancelZone.classList.remove('hidden', 'active');
+    this.updateGuide(target.mesh.position.clone(), 0);
   };
+
+  private isOverCancel(e: PointerEvent): boolean {
+    const r = this.cancelZone.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  }
+
+  private endAim(): AimTarget | null {
+    const target = this.active;
+    this.active = null;
+    this.guide.visible = false;
+    this.cancelZone.classList.add('hidden');
+    this.hooks.setOrbitEnabled(true);
+    target?.mesh.setHighlight(0);
+    return target;
+  }
 
   private readonly onMove = (e: PointerEvent): void => {
     if (!this.active) {
       if (e.pointerType === 'mouse') this.updateHover(e);
       return;
     }
+    this.overCancel = this.isOverCancel(e);
+    this.cancelZone.classList.toggle('active', this.overCancel);
     this.setPointer(e);
     const hit = new Vector3();
     if (!this.raycaster.ray.intersectPlane(this.plane, hit)) return;
-    this.updateGuide(hit);
+    const rect = this.dom.getBoundingClientRect();
+    const screenDist = Math.hypot(e.clientX - this.grab.x, e.clientY - this.grab.y);
+    this.updateGuide(hit, screenDist / (FULL_PULL_SCREEN * Math.min(rect.width, rect.height)));
   };
 
-  private readonly onUp = (): void => {
+  private readonly onUp = (e: PointerEvent): void => {
     if (!this.active) return;
-    const target = this.active;
-    this.active = null;
-    this.guide.visible = false;
-    this.hooks.setOrbitEnabled(true);
-    target.mesh.setHighlight(0);
-    if (this.power >= MIN_POWER) this.hooks.onFire(target.pieceId, this.dir.clone(), this.power);
-    else this.hooks.onCancel();
+    const cancel = this.isOverCancel(e) || this.power < MIN_POWER;
+    const target = this.endAim()!;
+    if (cancel) this.hooks.onCancel();
+    else this.hooks.onFire(target.pieceId, this.dir.clone(), this.power);
   };
 
   private readonly onCancel = (): void => {
     if (!this.active) return;
-    this.active.mesh.setHighlight(0);
-    this.active = null;
-    this.guide.visible = false;
-    this.hooks.setOrbitEnabled(true);
+    this.endAim();
     this.hooks.onCancel();
   };
 
@@ -193,7 +226,8 @@ export class Slingshot {
     this.dom.style.cursor = t ? 'grab' : '';
   }
 
-  private updateGuide(pointer: Vector3): void {
+  /** `pull` is the drag length relative to a full-power drag. */
+  private updateGuide(pointer: Vector3, pull01: number): void {
     const target = this.active;
     if (!target) return;
     const center = target.mesh.position;
@@ -201,7 +235,7 @@ export class Slingshot {
     const n = BOARD_FRAMES[target.side].normal;
     pull.addScaledVector(n, -pull.dot(n));
     const len = pull.length();
-    this.power = Math.min(1, len / MAX_PULL);
+    this.power = this.overCancel ? 0 : Math.min(1, pull01);
     if (len > 1e-3) this.dir.copy(pull).divideScalar(len);
     const color = colorFor(this.power);
     this.arrowMat.color.copy(color);
@@ -219,7 +253,7 @@ export class Slingshot {
     this.arrow.visible = this.power >= MIN_POWER;
 
     // Rubber band back to the pointer.
-    const back = center.clone().addScaledVector(this.dir, -Math.min(len, MAX_PULL)).add(lift);
+    const back = center.clone().addScaledVector(this.dir, -this.power * BAND_LENGTH).add(lift);
     (this.band.geometry as BufferGeometry).setFromPoints([center.clone().add(lift), back]);
     (this.band.material as LineBasicMaterial).color.copy(color);
 
@@ -241,6 +275,9 @@ export class Slingshot {
         m.opacity = 0.9 - (i / this.dots.length) * 0.5;
       }
     });
+    const end = path[path.length - 1];
+    this.landing.visible = end !== undefined && path.length > 2;
+    if (end) this.landing.position.copy(end);
 
     if (now - this.lastPullSound > 70) {
       this.lastPullSound = now;

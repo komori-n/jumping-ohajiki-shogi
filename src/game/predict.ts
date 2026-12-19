@@ -35,6 +35,10 @@ export class TrajectoryProbe {
     return body;
   }
 
+  free(): void {
+    this.world.free();
+  }
+
   predict(
     kind: PieceKind,
     pos: Vector3,

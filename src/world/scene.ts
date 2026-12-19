@@ -126,6 +126,10 @@ export function createStage(container: HTMLElement): Stage {
   sc.far = 300;
   sun.shadow.bias = -0.0005;
   scene.add(sun);
+  // Second key light so the CPU board (facing -z) is as readable as the player's.
+  const back = new DirectionalLight('#fff3dd', 1.6);
+  back.position.set(-40, 120, -60);
+  scene.add(back);
   const rim = new DirectionalLight('#7af5ff', 0.6);
   rim.position.set(-80, 40, -60);
   scene.add(rim);
@@ -155,7 +159,7 @@ export function createStage(container: HTMLElement): Stage {
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.6, 0.5, 0.9);
+  const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.45, 0.45, 0.93);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 

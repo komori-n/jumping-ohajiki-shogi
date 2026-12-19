@@ -14,10 +14,11 @@ export const BOARD = {
   depth: 36.4,
   thickness: 10,
   legLength: 8,
-  legSize: 6,
+  /** Radius of the round foot at the bottom of each leg. */
+  footRadius: 1.7,
   legInset: 6,
-  tiltDeg: 30,
-  gap: 1,
+  tiltDeg: 24,
+  gap: 10,
 } as const;
 
 export const CELL = {
@@ -25,11 +26,16 @@ export const CELL = {
   z: 3.85,
 } as const;
 
-/** Komadai laid on its side: square end plates (side = KOMADAI_HEIGHT) and a waisted column. */
+/**
+ * Komadai laid on its side: two square end plates joined by an hourglass column along x.
+ * The board's raised leg rests in the narrow waist of the column.
+ */
 export const KOMADAI = {
-  plate: 1.4,
-  length: 9,
-  waist: 1.6,
+  plateSize: 13,
+  plateThickness: 1.4,
+  length: 10,
+  /** Radius of the column where it meets the plates. */
+  endRadius: 5.4,
 } as const;
 
 export const FLOOR_Y = 0;
@@ -37,13 +43,16 @@ export const FLOOR_Y = 0;
 const tilt = (BOARD.tiltDeg * Math.PI) / 180;
 const legX = BOARD.width / 2 - BOARD.legInset;
 const legZ = BOARD.depth / 2 - BOARD.legInset;
-const legHalf = BOARD.legSize / 2;
+const footR = BOARD.footRadius;
 
-/** Height of the komadai top surface needed to give the board its tilt. */
-export const KOMADAI_HEIGHT = 2 * legZ * Math.sin(tilt);
+/** Height at which the raised legs must be supported to give the board its tilt. */
+export const SUPPORT_HEIGHT = 2 * legZ * Math.sin(tilt);
+/** Radius of the komadai column at its waist (the leg rests on top of it). */
+export const KOMADAI_WAIST = SUPPORT_HEIGHT - KOMADAI.plateSize / 2;
 
+// The lowest point of each outer leg's foot touches the floor.
 const boardCenterY =
-  (BOARD.thickness + BOARD.legLength) * Math.cos(tilt) + (legZ + legHalf) * Math.sin(tilt);
+  (BOARD.thickness + BOARD.legLength) * Math.cos(tilt) + (legZ + footR) * Math.sin(tilt);
 const boardCenterZ =
   BOARD.gap / 2 + BOARD.thickness * Math.sin(tilt) + (BOARD.depth / 2) * Math.cos(tilt);
 
@@ -86,15 +95,17 @@ export function legLocalPositions(): Vector3[] {
   ];
 }
 
-/** World positions of komadai (center of their footprint on the floor), two per board. */
+/**
+ * World positions of the komadai, two per board: x/z at the contact point under each raised
+ * leg, y on the floor. The column axis runs along x, so the leg sits in its waist.
+ */
 export function komadaiPositions(): Vector3[] {
   const result: Vector3[] = [];
   for (const frame of BOARD_FRAMES) {
     for (const x of [legX, -legX]) {
-      const p = new Vector3(x, -BOARD.thickness - BOARD.legLength, -legZ).applyMatrix4(frame.matrix);
-      // Shift outward so the leg rests on the inner end plate.
-      const shift = Math.sign(x) * (KOMADAI.length / 2 - KOMADAI.plate / 2);
-      result.push(new Vector3(p.x + shift, FLOOR_Y, p.z));
+      // Lowest point of the raised leg's foot.
+      const p = new Vector3(x, -BOARD.thickness - BOARD.legLength, -legZ + footR).applyMatrix4(frame.matrix);
+      result.push(new Vector3(p.x, FLOOR_Y, p.z));
     }
   }
   return result;

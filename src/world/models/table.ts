@@ -16,7 +16,7 @@ import {
   BOARD_FRAMES,
   CELL,
   KOMADAI,
-  KOMADAI_HEIGHT,
+  KOMADAI_WAIST,
   komadaiPositions,
   legLocalPositions,
 } from '../layout';
@@ -46,8 +46,8 @@ function buildBoard(index: 0 | 1): Group {
     map,
     emissiveMap: emissive,
     emissive: OWNER_COLORS[index],
-    emissiveIntensity: 0.9,
-    roughness: 0.5,
+    emissiveIntensity: 1.3,
+    roughness: 0.45,
   });
   const materials: Material[] = [side, side, top, side, side, side];
   const board = shadowed(
@@ -57,8 +57,8 @@ function buildBoard(index: 0 | 1): Group {
   group.add(board);
 
   // Glowing strips along the top edges.
-  const neon = neonMaterial(OWNER_COLORS[index]);
-  const strip = 0.35;
+  const neon = neonMaterial(OWNER_COLORS[index], 1.1);
+  const strip = 0.25;
   for (const [w, d, x, z] of [
     [BOARD.width + strip, strip, 0, -BOARD.depth / 2],
     [BOARD.width + strip, strip, 0, BOARD.depth / 2],
@@ -134,46 +134,41 @@ function kuchinashiLeg(length: number): BufferGeometry {
   return lathe(profile, 48, 6, 0.07);
 }
 
-/** Komadai laid on its side: two square end plates joined by a waisted (hourglass) column along x. */
+/**
+ * Komadai laid on its side: two square end plates joined by an hourglass column along x.
+ * The board leg rests in the waist, at height KOMADAI.plateSize / 2 + KOMADAI_WAIST.
+ */
 function buildKomadai(index: number): Group {
   const group = new Group();
-  const wood = new MeshStandardMaterial({ map: woodTexture(71 + index, '#e7ad5c', '#b06e28'), roughness: 0.5 });
-  const size = KOMADAI_HEIGHT;
-  const plateGeo = new RoundedBoxGeometry(KOMADAI.plate, size, size, 3, 0.35);
-  const neon = neonMaterial(KOMADAI_COLORS[index % KOMADAI_COLORS.length], 3);
-  const rimGeo = new TorusGeometry(size * 0.36, 0.16, 8, 48);
+  const wood = new MeshStandardMaterial({ map: woodTexture(71 + index, '#e7ad5c', '#b06e28'), roughness: 0.45 });
+  const size = KOMADAI.plateSize;
+  const t = KOMADAI.plateThickness;
+  const plateGeo = new RoundedBoxGeometry(t, size, size, 3, 0.4);
+  const neon = neonMaterial(KOMADAI_COLORS[index % KOMADAI_COLORS.length], 2.2);
+  const rimGeo = new TorusGeometry(size * 0.38, 0.14, 8, 48);
   for (const sign of [1, -1]) {
-    const x = sign * (KOMADAI.length / 2 - KOMADAI.plate / 2);
+    const x = sign * (KOMADAI.length / 2 - t / 2);
     const plate = shadowed(new Mesh(plateGeo, wood));
     plate.position.set(x, size / 2, 0);
     group.add(plate);
     const rim = new Mesh(rimGeo, neon);
     rim.rotation.y = Math.PI / 2;
-    rim.position.set(x + sign * (KOMADAI.plate / 2 + 0.05), size / 2, 0);
+    rim.position.set(x + sign * (t / 2 + 0.05), size / 2, 0);
     group.add(rim);
   }
-  const span = KOMADAI.length - 2 * KOMADAI.plate;
-  const w = KOMADAI.waist;
-  const end = size * 0.34;
-  const column = shadowed(
-    new Mesh(
-      lathe(
-        [
-          [0, -span / 2],
-          [end, -span / 2],
-          [end * 0.8, -span / 2 + span * 0.18],
-          [w * 1.15, -span * 0.08],
-          [w, 0],
-          [w * 1.15, span * 0.08],
-          [end * 0.8, span / 2 - span * 0.18],
-          [end, span / 2],
-          [0, span / 2],
-        ],
-        40,
-      ),
-      wood,
-    ),
-  );
+  // Hourglass column: flared ends, narrow waist in the middle where the leg sits.
+  const span = KOMADAI.length - 2 * t;
+  const w = KOMADAI_WAIST;
+  const e = KOMADAI.endRadius;
+  const profile: [number, number][] = [[0, -span / 2]];
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const y = -span / 2 + (span * i) / steps;
+    const u = (2 * y) / span; // -1..1
+    profile.push([w + (e - w) * Math.pow(Math.abs(u), 1.8), y]);
+  }
+  profile.push([0, span / 2]);
+  const column = shadowed(new Mesh(lathe(profile, 40, 8, 0.03), wood));
   column.rotation.z = Math.PI / 2;
   column.position.y = size / 2;
   group.add(column);

@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vitest/config';
 
-/** Ships the repository LICENSE and NOTICE with the built site. */
+/**
+ * Ships the repository LICENSE and NOTICE with the built site. A UTF-8 BOM is prepended so
+ * browsers decode the Japanese text correctly when the server sends no charset.
+ */
 function licenseFiles(): Plugin {
   return {
     name: 'license-files',
     generateBundle() {
       for (const name of ['LICENSE', 'NOTICE']) {
-        this.emitFile({ type: 'asset', fileName: `licenses/${name}.txt`, source: readFileSync(name, 'utf8') });
+        this.emitFile({ type: 'asset', fileName: `licenses/${name}.txt`, source: '\ufeff' + readFileSync(name, 'utf8') });
       }
     },
   };
