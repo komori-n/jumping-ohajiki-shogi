@@ -571,6 +571,10 @@ button {
   }
 }
 
+.title-share {
+  margin-top: 12px;
+}
+
 .credits {
   margin-top: 14px;
   font-size: 12px;

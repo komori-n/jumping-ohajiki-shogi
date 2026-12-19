@@ -7,6 +7,8 @@ function $(id: string): HTMLElement {
 }
 
 const HASHTAG = 'ジャンプ台おはじき将棋';
+/** Post text from the title screen. */
+const INVITE = '将棋盤がジャンプ台!! 駒を弾いて相手の駒をぜんぶ落とす「ジャンプ台おはじき将棋」で遊ぼう!';
 
 /** The game's address without query or hash. */
 function pageUrl(): string {
@@ -43,10 +45,9 @@ export class Hud {
     });
     $('btn-again').addEventListener('click', () => this.onAgain());
     $('btn-title').addEventListener('click', () => this.onTitle());
-    $('btn-post').addEventListener('click', () => this.post());
-    const share = $('btn-share');
-    if (typeof navigator.share === 'function') share.addEventListener('click', () => void this.share());
-    else share.remove();
+    const result = () => `ジャンプ台おはじき将棋で${this.brag}`;
+    this.wireShare('btn-post', 'btn-share', result);
+    this.wireShare('btn-title-post', 'btn-title-share', () => INVITE);
     $('btn-retire').addEventListener('click', () => this.onTitle());
     $('btn-view').addEventListener('click', () => this.onView());
     this.soundBtn.addEventListener('click', () => this.onSound());
@@ -111,23 +112,21 @@ export class Hud {
     });
   }
 
-  /** Opens the X (Twitter) post composer with the result. */
-  private post(): void {
-    const q = new URLSearchParams({ text: `${this.shareText()}\n`, url: pageUrl(), hashtags: HASHTAG });
-    window.open(`https://x.com/intent/post?${q}`, '_blank', 'noopener');
-  }
-
-  /** The OS share sheet (mobile browsers). */
-  private async share(): Promise<void> {
-    try {
-      await navigator.share({ title: document.title, text: `${this.shareText()} #${HASHTAG}`, url: pageUrl() });
-    } catch {
-      // Dismissed by the user.
+  /** Hooks up an X post button and an OS share-sheet button (removed where unsupported). */
+  private wireShare(postId: string, shareId: string, text: () => string): void {
+    $(postId).addEventListener('click', () => {
+      const q = new URLSearchParams({ text: `${text()}\n`, url: pageUrl(), hashtags: HASHTAG });
+      window.open(`https://x.com/intent/post?${q}`, '_blank', 'noopener');
+    });
+    const share = $(shareId);
+    if (typeof navigator.share !== 'function') {
+      share.remove();
+      return;
     }
-  }
-
-  private shareText(): string {
-    return `ジャンプ台おはじき将棋で${this.brag}`;
+    share.addEventListener('click', () => {
+      // A rejection only means the user dismissed the sheet.
+      navigator.share({ title: document.title, text: `${text()} #${HASHTAG}`, url: pageUrl() }).catch(() => undefined);
+    });
   }
 
   /** Small diagnostic line in the corner (`?debug`). */
