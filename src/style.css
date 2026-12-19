@@ -577,6 +577,12 @@ button {
   margin-top: 12px;
 }
 
+.disclaimer {
+  margin: 10px 0 0;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
 .credits {
   margin-top: 14px;
   font-size: 12px;
