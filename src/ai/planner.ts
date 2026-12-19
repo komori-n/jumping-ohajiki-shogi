@@ -181,6 +181,43 @@ function piecesOn(tw: TableWorld, owner: Side, board: Side, nonKing: boolean): n
     .map((p) => p.id);
 }
 
+/**
+ * Angles from a piece on the enemy board that sweep through the most targets, weighted by
+ * the square of the number of targets in a piece-wide lane ahead.
+ */
+function sweepAngles(tw: TableWorld, pieceId: number, targets: number[]): { angle: number; weight: number }[] {
+  const o = localOn(tw, pieceId);
+  if (!o) return [];
+  const lines: { angle: number; weight: number }[] = [];
+  for (const t of targets) {
+    const tl = localOn(tw, t);
+    if (!tl || tl.side !== o.side) continue;
+    const angle = Math.atan2(tl.l.x - o.l.x, -(tl.l.z - o.l.z));
+    let n = 0;
+    for (const u of targets) {
+      const ul = localOn(tw, u);
+      if (!ul || ul.side !== o.side) continue;
+      const dx = ul.l.x - o.l.x;
+      const dz = ul.l.z - o.l.z;
+      const along = dx * Math.sin(angle) - dz * Math.cos(angle);
+      const lateral = Math.abs(dx * Math.cos(angle) + dz * Math.sin(angle));
+      if (along > 0 && lateral < LANE_HALF_WIDTH) n++;
+    }
+    lines.push({ angle, weight: n * n });
+  }
+  return lines;
+}
+
+function pickWeighted<T extends { weight: number }>(items: T[], rand: () => number): T | null {
+  const total = items.reduce((a, b) => a + b.weight, 0);
+  let r = rand() * total;
+  for (const it of items) {
+    r -= it.weight;
+    if (r <= 0) return it;
+  }
+  return items[items.length - 1] ?? null;
+}
+
 type Category = 'kingSlide' | 'slide' | 'kingJump' | 'opener' | 'evict' | 'retreat' | 'jump';
 
 function generateCandidates(
@@ -214,7 +251,7 @@ function generateCandidates(
 
   const weights: [Category, number][] = [];
   if (kingOnEnemy && enemyTargets.length > 0) weights.push(['kingSlide', 0.5]);
-  if (onEnemy.some((id) => id !== king) && enemyTargets.length > 0) weights.push(['slide', 0.08]);
+  if (onEnemy.some((id) => id !== king) && enemyTargets.length > 0) weights.push(['slide', 0.25]);
   if (kingOnOwn && enemyTargets.length > 0) weights.push(['kingJump', blockers.length > 0 ? 0.2 : 0.45]);
   // Opening book: with the army intact, jump the piece in front of the king first.
   const book = remaining === 19 && openers === lane?.straight;
@@ -238,6 +275,13 @@ function generateCandidates(
     if (category === 'kingSlide' || category === 'slide') {
       // A piece in the enemy camp (above all the king) bulldozes pieces off the low edge.
       const pieceId = category === 'kingSlide' ? king! : pick(onEnemy.filter((id) => id !== king));
+      // Mostly a full-power sweep along the line through the most pieces: taking three or
+      // more down at once beats picking them off one by one.
+      const line = rand() < 0.65 ? pickWeighted(sweepAngles(tw, pieceId, enemyTargets), rand) : null;
+      if (line) {
+        shots.push({ pieceId, angle: line.angle + (rand() - 0.5) * 0.1, power: 0.75 + rand() * 0.25 });
+        continue;
+      }
       const t = target()!;
       const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.12;
       const power = rand() < 0.6 ? (aimPower(tw, probe, pieceId, angle, t, -4 - rand() * 14, 0.05, 0.8) ?? 0.4) : 0.15 + rand() * 0.5;

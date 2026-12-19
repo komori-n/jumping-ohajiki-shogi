@@ -27,7 +27,7 @@ export class TrajectoryProbe {
   private body(kind: PieceKind): RAPIER.RigidBody {
     let body = this.bodies.get(kind);
     if (!body) {
-      body = this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setCcdEnabled(true).setLinearDamping(0.05).setAngularDamping(0.2));
+      body = this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setCcdEnabled(true).setSoftCcdPrediction(PHYSICS.softCcdPrediction).setLinearDamping(0.05).setAngularDamping(0.2));
       this.world.createCollider(pieceCollider(this.R, PIECE_SPECS[kind]), body);
       body.setEnabled(false);
       this.bodies.set(kind, body);

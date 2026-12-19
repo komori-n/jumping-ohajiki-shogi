@@ -33,6 +33,7 @@ export const PHYSICS = {
   density: 0.6,
   /** Launch speed (cm/s) at full power. */
   maxFlickSpeed: 450,
+  softCcdPrediction: 2,
   /** Pieces whose center drops below this height have hit the floor. */
   floorHitY: FLOOR_Y + 2.2,
   farLimit: 400,
@@ -121,6 +122,9 @@ export class TableWorld {
       .setTranslation(pos.x, pos.y, pos.z)
       .setRotation({ x: rot.x, y: rot.y, z: rot.z, w: rot.w })
       .setCcdEnabled(true)
+      // Velocity-scaled predictive contacts for this body only: fast pieces still hit their
+      // neighbours although the global prediction distance is tiny.
+      .setSoftCcdPrediction(PHYSICS.softCcdPrediction)
       .setLinearDamping(0.05)
       .setAngularDamping(0.2)
       .setUserData({ pieceId: state.id });

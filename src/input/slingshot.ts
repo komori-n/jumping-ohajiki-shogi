@@ -30,6 +30,12 @@ const EDGE_MARGIN = 0.06;
 /** Seconds of holding at the edge to charge from zero to full power. */
 const CHARGE_SECONDS = 1.0;
 const MIN_POWER = 0.04;
+/** Slow drags move the aim less than the finger (precision), down to this gain. */
+const MIN_GAIN = 0.35;
+/** Finger speed (px/ms) at and above which the aim follows the finger 1:1. */
+const FULL_GAIN_SPEED = 0.8;
+/** Gain while Shift is held (mouse fine adjustment). */
+const SHIFT_GAIN = 0.2;
 
 export interface AimTarget {
   pieceId: number;
@@ -74,6 +80,9 @@ export class Slingshot {
   private overCancel = false;
   /** Latest finger position (client px) and the virtual offset added while charging at an edge. */
   private readonly finger = new Vector2();
+  /** Real pointer position and time of the last move; `finger` is the damped virtual one. */
+  private readonly real = new Vector2();
+  private lastMoveTime = 0;
   private readonly extra = new Vector2();
   private charging = false;
 
@@ -119,7 +128,7 @@ export class Slingshot {
     this.guide.add(this.arrow, this.band, this.landing);
     this.cancelZone = document.createElement('div');
     this.cancelZone.className = 'cancel-zone hidden';
-    this.cancelZone.textContent = '✕ ここで離すとキャンセル';
+    this.cancelZone.innerHTML = '<span class="cz-mark">✕</span><span class="cz-long"> ここで離すと</span><span>キャンセル</span>';
     document.body.appendChild(this.cancelZone);
     this.guide.visible = false;
     scene.add(this.guide);
@@ -182,10 +191,10 @@ export class Slingshot {
       if (pull.length() > 12) {
         pull.normalize();
         const atEdge =
-          (pull.x > 0.35 && this.finger.x > rect.right - margin) ||
-          (pull.x < -0.35 && this.finger.x < rect.left + margin) ||
-          (pull.y > 0.35 && this.finger.y > rect.bottom - margin) ||
-          (pull.y < -0.35 && this.finger.y < rect.top + margin);
+          (pull.x > 0.35 && this.real.x > rect.right - margin) ||
+          (pull.x < -0.35 && this.real.x < rect.left + margin) ||
+          (pull.y > 0.35 && this.real.y > rect.bottom - margin) ||
+          (pull.y < -0.35 && this.real.y < rect.top + margin);
         if (atEdge) {
           this.charging = true;
           this.extra.addScaledVector(pull, (this.fullPullPx() / CHARGE_SECONDS) * dt);
@@ -237,6 +246,8 @@ export class Slingshot {
     this.grab.set(rect.left + (p.x * 0.5 + 0.5) * rect.width, rect.top + (-p.y * 0.5 + 0.5) * rect.height);
     this.overCancel = false;
     this.finger.set(e.clientX, e.clientY);
+    this.real.set(e.clientX, e.clientY);
+    this.lastMoveTime = e.timeStamp;
     this.extra.set(0, 0);
     this.charging = false;
     this.cancelZone.classList.remove('hidden', 'active');
@@ -266,7 +277,17 @@ export class Slingshot {
     }
     this.overCancel = this.isOverCancel(e);
     this.cancelZone.classList.toggle('active', this.overCancel);
-    this.finger.set(e.clientX, e.clientY);
+    // Precision: slow movements are scaled down so the aim can be nudged finely; fast
+    // movements follow the finger 1:1.
+    const dx = e.clientX - this.real.x;
+    const dy = e.clientY - this.real.y;
+    const dt = Math.max(1, e.timeStamp - this.lastMoveTime);
+    const speed = Math.hypot(dx, dy) / dt;
+    const gain = e.shiftKey ? SHIFT_GAIN : Math.min(1, MIN_GAIN + ((1 - MIN_GAIN) * speed) / FULL_GAIN_SPEED);
+    this.finger.x += dx * gain;
+    this.finger.y += dy * gain;
+    this.real.set(e.clientX, e.clientY);
+    this.lastMoveTime = e.timeStamp;
     this.refresh();
   };
 
