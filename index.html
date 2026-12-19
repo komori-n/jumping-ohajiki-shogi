@@ -15,9 +15,9 @@
 
       <div id="hud" class="hidden">
         <div class="hud-top">
-          <div class="score score-player"><span class="score-label">YOU</span><span id="count-player">20</span></div>
+          <div class="score score-player"><span class="score-label">YOU のこり</span><span id="count-player">19</span></div>
           <div id="turn-banner" class="turn-banner">あなたの番!</div>
-          <div class="score score-cpu"><span class="score-label">CPU</span><span id="count-cpu">20</span></div>
+          <div class="score score-cpu"><span class="score-label">CPU のこり</span><span id="count-cpu">19</span></div>
         </div>
         <div class="hud-buttons">
           <button id="btn-view" class="pill" title="視点を切り替え">🎥 視点</button>
@@ -38,7 +38,7 @@
             <span class="logo-sub">ジャンプ台</span>
             <span class="logo-main">おはじき将棋</span>
           </h1>
-          <p class="tagline">盤がジャンプ台!! 駒を弾いて <b>相手の王将</b> を落とせ!</p>
+          <p class="tagline">盤がジャンプ台!! 駒を弾いて <b>相手の駒</b> をぜんぶ落とせ!</p>
           <div class="difficulty">
             <button class="big-btn diff-easy" data-difficulty="easy">よわい</button>
             <button class="big-btn diff-normal" data-difficulty="normal">ふつう</button>
@@ -47,8 +47,8 @@
           <ul class="rules">
             <li>自分の駒をドラッグで<b>引っぱって</b>はなすと弾ける</li>
             <li>坂をかけ上がってジャンプ! 相手の盤へ突っこめ</li>
-            <li>駒が<b>裏返ったら相手の駒</b>に寝返る</li>
-            <li>相手の王将を<b>落とす</b>か<b>裏返せば</b>勝ち!</li>
+            <li>相手の駒を<b>王将以外ぜんぶ落とせば</b>勝ち!</li>
+            <li>王将は落ちても<b>自陣に復活</b>する</li>
           </ul>
           <p id="loading" class="loading">ロード中...</p>
           <p class="credits"><a href="licenses/NOTICE.txt" target="_blank" rel="noopener">License / Credits</a></p>

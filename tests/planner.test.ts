@@ -15,7 +15,7 @@ describe('CPU planner', () => {
     const snap = tw.snapshot();
     const result = planShot(R, snap, DIFFICULTIES.normal, 42);
     expect(result.shot).not.toBeNull();
-    expect(tw.pieces[result.shot!.pieceId].initialOwner).toBe(CPU);
+    expect(tw.pieces[result.shot!.pieceId].owner).toBe(CPU);
     expect(result.evaluated).toBe(DIFFICULTIES.normal.candidates);
     tw.free();
   });

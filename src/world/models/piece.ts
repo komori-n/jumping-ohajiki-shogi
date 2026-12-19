@@ -19,11 +19,21 @@ export const OWNER_COLORS: Record<Side, Color> = {
 const geometryCache = new Map<PieceKind, BufferGeometry>();
 const textureCache = new Map<string, Texture>();
 
-function faceTexture(label: string, promoted: boolean): Texture {
-  const key = `${label}/${promoted}`;
+const FACE_TINTS: Record<Side, { light: string; dark: string; border: string }> = {
+  0: { light: '#ffd9ee', dark: '#ff9fcf', border: '#ff2fa8' },
+  1: { light: '#d6f7ff', dark: '#8fdcff', border: '#0bb8e0' },
+};
+
+function faceTexture(kind: PieceKind, label: string, promoted: boolean, owner: Side): Texture {
+  const key = `${kind}/${label}/${promoted}/${owner}`;
   let t = textureCache.get(key);
   if (!t) {
-    t = pieceFaceTexture(label, promoted, key.length * 977 + label.charCodeAt(0));
+    const spec = PIECE_SPECS[kind];
+    const outline = pieceOutline(spec).map((p) => ({
+      x: (p.x + spec.width / 2) / spec.width,
+      y: (p.z + spec.length / 2) / spec.length,
+    }));
+    t = pieceFaceTexture(label, promoted, key.length * 977 + label.charCodeAt(0), { ...FACE_TINTS[owner], outline });
     textureCache.set(key, t);
   }
   return t;
@@ -104,21 +114,21 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
   private readonly faceMats: MeshStandardMaterial[];
   private glow = 0;
 
-  constructor(pieceId: number, kind: PieceKind, initialOwner: Side) {
+  constructor(pieceId: number, kind: PieceKind, owner: Side) {
     const spec = PIECE_SPECS[kind];
     const sideMat = new MeshStandardMaterial({
-      color: OWNER_COLORS[initialOwner].clone().multiplyScalar(0.6),
+      color: OWNER_COLORS[owner].clone().multiplyScalar(0.6),
       roughness: 0.4,
-      emissive: OWNER_COLORS[initialOwner].clone(),
+      emissive: OWNER_COLORS[owner].clone(),
       emissiveIntensity: 0.9,
     });
     const top = new MeshStandardMaterial({
-      map: faceTexture(frontLabel(kind, initialOwner), false),
+      map: faceTexture(kind, frontLabel(kind, owner), false, owner),
       roughness: 0.45,
       emissive: new Color('#000000'),
     });
     const bottom = new MeshStandardMaterial({
-      map: faceTexture(spec.back, true),
+      map: faceTexture(kind, spec.back, true, owner),
       roughness: 0.45,
       emissive: new Color('#000000'),
     });
@@ -128,11 +138,6 @@ export class PieceMesh extends Mesh<BufferGeometry, MeshStandardMaterial[]> {
     this.faceMats = [top, bottom];
     this.castShadow = true;
     this.receiveShadow = true;
-  }
-
-  setOwner(owner: Side): void {
-    this.sideMat.emissive.copy(OWNER_COLORS[owner]);
-    this.sideMat.color.copy(OWNER_COLORS[owner]).multiplyScalar(0.6);
   }
 
   /** 0..1 highlight for selectable / selected pieces. */

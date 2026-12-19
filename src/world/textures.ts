@@ -116,26 +116,42 @@ export function boardTopTextures(
   return { map: toTexture(c), emissive: toTexture(e) };
 }
 
-/** Face of a piece: wood with the label written vertically; the top of the canvas is the tip. */
-export function pieceFaceTexture(label: string, promoted: boolean, seed: number): Texture {
+export interface FaceStyle {
+  light: string;
+  dark: string;
+  border: string;
+  /** Piece outline in texture space (0..1, y down; tip at the top). */
+  outline: { x: number; y: number }[];
+}
+
+/** Face of a piece: owner-tinted wood with the label written vertically; the top of the canvas is the tip. */
+export function pieceFaceTexture(label: string, promoted: boolean, seed: number, style: FaceStyle): Texture {
   const S = 256;
   const [c, ctx] = canvas(S, S);
-  paintWood(ctx, S, S, '#ffe3a3', '#e7b25e', seed, 30);
+  paintWood(ctx, S, S, style.light, style.dark, seed, 30);
+  // Thick owner-colored rim along the pentagon edges.
+  ctx.strokeStyle = style.border;
+  ctx.lineWidth = 34;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  style.outline.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * S, p.y * S) : ctx.lineTo(p.x * S, p.y * S)));
+  ctx.closePath();
+  ctx.stroke();
   if (label.length > 0) {
     ctx.fillStyle = promoted ? '#d4001c' : '#140a02';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (label.length === 1) {
-      ctx.font = `900 140px ${FONT_FAMILY}`;
+      ctx.font = `900 128px ${FONT_FAMILY}`;
       ctx.fillText(label, S / 2, S * 0.6);
     } else {
-      ctx.font = `900 96px ${FONT_FAMILY}`;
-      ctx.fillText(label[0], S / 2, S * 0.42);
+      ctx.font = `900 86px ${FONT_FAMILY}`;
+      ctx.fillText(label[0], S / 2, S * 0.45);
       ctx.fillText(label[1], S / 2, S * 0.78);
     }
   } else {
     // Blank back: a small star so the side is still recognizable.
-    ctx.fillStyle = 'rgba(160, 90, 20, 0.5)';
+    ctx.fillStyle = style.border;
     ctx.font = `900 70px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

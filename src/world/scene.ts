@@ -166,7 +166,7 @@ export function createStage(container: HTMLElement): Stage {
     composer.setSize(w, h);
     bloom.setSize(w, h);
     camera.aspect = w / h;
-    camera.fov = w < h ? 65 : 50;
+    camera.fov = w < h ? 60 : 50;
     camera.updateProjectionMatrix();
   };
   resize();

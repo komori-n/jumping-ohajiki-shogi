@@ -25,10 +25,11 @@ export const CELL = {
   z: 3.85,
 } as const;
 
+/** Komadai laid on its side: square end plates (side = KOMADAI_HEIGHT) and a waisted column. */
 export const KOMADAI = {
-  top: 16,
-  plate: 1.6,
-  legSize: 1.8,
+  plate: 1.4,
+  length: 9,
+  waist: 1.6,
 } as const;
 
 export const FLOOR_Y = 0;
@@ -91,7 +92,9 @@ export function komadaiPositions(): Vector3[] {
   for (const frame of BOARD_FRAMES) {
     for (const x of [legX, -legX]) {
       const p = new Vector3(x, -BOARD.thickness - BOARD.legLength, -legZ).applyMatrix4(frame.matrix);
-      result.push(new Vector3(p.x, FLOOR_Y, p.z));
+      // Shift outward so the leg rests on the inner end plate.
+      const shift = Math.sign(x) * (KOMADAI.length / 2 - KOMADAI.plate / 2);
+      result.push(new Vector3(p.x + shift, FLOOR_Y, p.z));
     }
   }
   return result;

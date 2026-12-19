@@ -1,6 +1,6 @@
 import { Group, Vector3 } from 'three';
 import { CpuPlayer } from '../ai/cpu';
-import { currentOwner, flickablePieces, shotDirection, type DifficultyKey } from '../ai/planner';
+import { flickablePieces, shotDirection, type DifficultyKey } from '../ai/planner';
 import type { Sfx } from '../fx/audio';
 import type { CameraRig } from '../fx/cameraRig';
 import { Particles, RAINBOW } from '../fx/particles';
@@ -25,8 +25,6 @@ interface ShotState {
   pieceId: number;
   elapsed: number;
   settledFor: number;
-  knocked: number;
-  kingDrama: boolean;
 }
 
 /** Orchestrates turns, physics, rendering sync and effects for one match. */
@@ -70,7 +68,7 @@ export class Game {
     this.tw = TableWorld.create(this.R);
     // Let the pieces settle onto the slope before play.
     for (let i = 0; i < 90; i++) this.tw.step();
-    this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.initialOwner));
+    this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.owner));
     this.pieceGroup.add(...this.meshes);
     this.syncMeshes();
     this.cpu = new CpuPlayer(difficulty);
@@ -84,7 +82,7 @@ export class Game {
   showcase(): void {
     this.dispose();
     this.tw = TableWorld.create(this.R);
-    this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.initialOwner));
+    this.meshes = this.tw.pieces.map((p) => new PieceMesh(p.id, p.kind, p.owner));
     this.pieceGroup.add(...this.meshes);
     this.syncMeshes();
     this.phase = 'idle';
@@ -181,7 +179,7 @@ export class Game {
     const pos = vec(body.translation());
     const side = boardUnder(pos);
     if (side === null) return [];
-    return this.probe.predict(tw.pieces[pieceId].kind, pos, quat(body.rotation()), side, dir, power);
+    return this.probe.predict(tw.pieces[pieceId].kind, pos, quat(body.rotation()), side, dir, power, true);
   }
 
   aimPower(p: number | null): void {
@@ -198,7 +196,7 @@ export class Game {
     const at = tw.position(pieceId)!;
     this.particles.burst(at, { count: 40 + power * 60, colors: [OWNER_COLORS[this.turn], '#ffffff', '#ffe600'], speed: 30, size: 1.4, life: 0.5 });
     if (power > 0.8) this.popups.show('フルパワー!!', 'info', at);
-    this.shot = { shooter: this.turn, pieceId, elapsed: 0, settledFor: 0, knocked: 0, kingDrama: false };
+    this.shot = { shooter: this.turn, pieceId, elapsed: 0, settledFor: 0 };
     this.phase = 'flying';
     this.rig.setFollow(() => this.tw?.position(pieceId) ?? null);
   }
@@ -258,7 +256,7 @@ export class Game {
           this.sfx.hit(s);
           this.particles.burst(vec(body.translation()), {
             count: Math.round(8 + s * 30),
-            colors: ['#ffffff', '#ffe600', OWNER_COLORS[currentOwner(p)]],
+            colors: ['#ffffff', '#ffe600', OWNER_COLORS[p.owner]],
             speed: 20 + s * 40,
             size: 1.1,
             life: 0.35,
@@ -270,7 +268,7 @@ export class Game {
       if (speed > 120) {
         this.particles.burst(vec(body.translation()), {
           count: 1,
-          colors: [OWNER_COLORS[currentOwner(p)]],
+          colors: [OWNER_COLORS[p.owner]],
           speed: 2,
           size: 1.6,
           life: 0.45,
@@ -307,17 +305,17 @@ export class Game {
     const piece = tw.pieces[id];
     const mesh = this.meshes[id];
     mesh.visible = false;
-    const owner = currentOwner(piece);
-    const shooter = this.shot?.shooter ?? this.turn;
-    if (this.shot && owner !== shooter) this.shot.knocked++;
+    const owner = piece.owner;
     at.y = Math.max(at.y, 1);
     this.particles.burst(at, { count: 160, colors: RAINBOW, speed: 70, size: 2.2, life: 1.3, gravity: 60, drag: 1.2, bias: new Vector3(0, 30, 0) });
     this.particles.burst(at, { count: 60, colors: ['#ffffff', OWNER_COLORS[owner]], speed: 110, size: 1.4, life: 0.5 });
     this.sfx.knockout();
     this.rig.shake(1.5);
     if (piece.kind === 'K') {
-      this.popups.show(piece.initialOwner === PLAYER ? '王将 落下!!' : '玉将 落下!!', 'danger', at);
-      this.popups.flash('#ff2244');
+      this.popups.show(owner === PLAYER ? '王将 落下! 復活するぞ' : '玉将 落下! 復活するぞ', 'info', at);
+    } else if (tw.remaining()[owner] === 0) {
+      this.popups.show(owner === PLAYER ? '全滅…!!' : 'ラスト撃破!!', 'danger', at);
+      this.popups.flash('#ffe600');
       this.dramaticMoment(at);
     } else {
       this.popups.show(owner === PLAYER ? 'やられた!' : 'KNOCK OUT!', 'ko', at);
@@ -329,7 +327,25 @@ export class Game {
     this.timeScale = 0.25;
     this.slowTimer = 1.4;
     this.rig.focus(at, 40);
-    if (this.shot) this.shot.kingDrama = true;
+  }
+
+  /** Brings fallen kings back to their camps. */
+  private respawnKings(): boolean {
+    const tw = this.tw!;
+    let any = false;
+    for (const side of [PLAYER, CPU]) {
+      if (!tw.respawnKing(side)) continue;
+      any = true;
+      const id = tw.pieces.findIndex((p) => p.kind === 'K' && p.owner === side);
+      const mesh = this.meshes[id];
+      mesh.visible = true;
+      this.syncMeshes();
+      const at = mesh.position.clone();
+      this.particles.burst(at, { count: 120, colors: [OWNER_COLORS[side], '#ffffff', '#ffe600'], speed: 40, size: 1.8, life: 1.0, bias: new Vector3(0, 30, 0) });
+      this.popups.show('王 復活!', 'flip', at, 300);
+      this.sfx.flip();
+    }
+    return any;
   }
 
   private checkSettled(dt: number): void {
@@ -346,38 +362,14 @@ export class Game {
     const shot = this.shot!;
     this.phase = 'resolving';
     this.rig.setFollow(null);
-    const { out, turned } = tw.resolve();
+    const out = tw.resolve();
     for (const id of out) this.knockOut(id, this.meshes[id].position.clone());
-    turned.forEach((id, i) => {
-      const p = tw.pieces[id];
-      const mesh = this.meshes[id];
-      const owner = currentOwner(p);
-      mesh.setOwner(owner);
-      const at = mesh.position.clone();
-      this.particles.burst(at, { count: 90, colors: [OWNER_COLORS[owner], '#ffffff', '#7dff3a'], speed: 45, size: 1.8, life: 0.9, bias: new Vector3(0, 25, 0) });
-      this.sfx.flip();
-      if (p.kind === 'K') {
-        this.popups.show('王がひっくり返った!!', 'danger', at, i * 250);
-        this.popups.flash('#ff2244');
-      } else {
-        this.popups.show(owner === shot.shooter ? '寝返り!!' : 'うらぎり…', 'flip', at, i * 250);
-        if (owner === shot.shooter) shot.knocked++;
-      }
-    });
-    if (shot.knocked >= 2) {
-      this.popups.show(`×${shot.knocked} COMBO!!`, 'combo', undefined, 500);
-      this.sfx.combo(shot.knocked);
-    }
+    const outcome = decideOutcome(tw.remaining());
+    const respawned = outcome ? false : this.respawnKings();
     this.updateCounts();
 
-    const kings: [{ out: boolean; flipped: boolean }, { out: boolean; flipped: boolean }] = [
-      { out: false, flipped: false },
-      { out: false, flipped: false },
-    ];
-    for (const p of tw.pieces) if (p.kind === 'K') kings[p.initialOwner] = { out: p.out, flipped: p.flipped };
-    const outcome = decideOutcome(kings);
     const match = this.matchId;
-    const delay = turned.length > 0 || out.length > 0 || shot.knocked > 0 ? 1300 : 600;
+    const delay = out.length > 0 || respawned ? 1300 : 600;
     window.setTimeout(() => {
       if (match !== this.matchId) return;
       if (outcome) this.finish(outcome);
@@ -391,13 +383,13 @@ export class Game {
     const match = this.matchId;
     if (outcome.kind === 'draw') {
       this.sfx.draw();
-      this.hud.showResult('draw', '両者の王が同時に散った…!');
+      this.hud.showResult('draw', '両者同時に全滅…!');
       return;
     }
     const won = outcome.winner === PLAYER;
     this.hud.showResult(
       won ? 'win' : 'lose',
-      won ? `CPU(${this.difficultyLabel()})をやっつけた!` : 'つぎこそ王将を落とせ!',
+      won ? `CPU(${this.difficultyLabel()})をやっつけた!` : 'つぎこそ全部落としてやれ!',
     );
     if (won) {
       this.sfx.win();
@@ -422,9 +414,8 @@ export class Game {
   private updateCounts(): void {
     const tw = this.tw;
     if (!tw) return;
-    const counts = [0, 0];
-    for (const p of tw.pieces) if (!p.out) counts[currentOwner(p)]++;
-    this.hud.setCounts(counts[0], counts[1]);
+    const [player, cpu] = tw.remaining();
+    this.hud.setCounts(player, cpu);
   }
 
   meshId(pieceId: number): number {

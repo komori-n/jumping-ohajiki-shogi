@@ -51,6 +51,7 @@ async function main(): Promise<void> {
     },
   }, sfx);
   rig.controls.addEventListener('start', () => rig.cancelAuto());
+  window.addEventListener('resize', () => rig.setView(rig.view));
 
   hud.onStart = (d) => {
     sfx.unlock();

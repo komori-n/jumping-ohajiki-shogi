@@ -4,11 +4,20 @@ import { TABLE_CENTER } from '../world/layout';
 
 export type ViewName = 'player' | 'side' | 'top' | 'enemy';
 
-const VIEWS: Record<ViewName, { pos: Vector3; target: Vector3 }> = {
-  player: { pos: new Vector3(0, 124, 50), target: new Vector3(0, 10, -6) },
-  side: { pos: new Vector3(110, 50, 18), target: new Vector3(0, 20, 0) },
-  top: { pos: new Vector3(0, 150, 4), target: new Vector3(0, 15, 0) },
-  enemy: { pos: new Vector3(0, 124, -50), target: new Vector3(0, 10, 6) },
+interface ViewSpec {
+  /** Direction from the target toward the camera. */
+  dir: Vector3;
+  target: Vector3;
+  /** World extent (cm) that must fit horizontally / vertically on screen. */
+  fitW: number;
+  fitH: number;
+}
+
+const VIEWS: Record<ViewName, ViewSpec> = {
+  player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 3), fitW: 46, fitH: 100 },
+  side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 20, 0), fitW: 100, fitH: 60 },
+  top: { dir: new Vector3(0, 150, 4).normalize(), target: new Vector3(0, 15, 0), fitW: 46, fitH: 96 },
+  enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -3), fitW: 46, fitH: 100 },
 };
 
 export const VIEW_ORDER: ViewName[] = ['player', 'side', 'top', 'enemy'];
@@ -30,17 +39,26 @@ export class CameraRig {
     this.controls = new OrbitControls(camera, dom);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 25;
+    this.controls.minDistance = 20;
     this.controls.maxDistance = 260;
     this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.enablePan = false;
-    camera.position.copy(VIEWS.player.pos);
+    camera.position.copy(this.viewPosition('player'));
     this.controls.target.copy(VIEWS.player.target);
+  }
+
+  /** Camera position that fits the view's extent for the current aspect ratio and fov. */
+  private viewPosition(name: ViewName): Vector3 {
+    const v = VIEWS[name];
+    const vfov = (this.camera.fov * Math.PI) / 180;
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+    const d = Math.max(v.fitW / 2 / Math.tan(hfov / 2), v.fitH / 2 / Math.tan(vfov / 2));
+    return v.target.clone().addScaledVector(v.dir, d);
   }
 
   setView(name: ViewName): void {
     this.view = name;
-    this.goalPos = VIEWS[name].pos.clone();
+    this.goalPos = this.viewPosition(name);
     this.goalTarget = VIEWS[name].target.clone();
   }
 

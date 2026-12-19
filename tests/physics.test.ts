@@ -34,9 +34,8 @@ describe('table physics', () => {
       expect(moved).toBeLessThan(0.3);
     }
     expect(tw.isSettled()).toBe(true);
-    const { out, turned } = tw.resolve();
-    expect(out).toEqual([]);
-    expect(turned).toEqual([]);
+    expect(tw.resolve()).toEqual([]);
+    expect(tw.remaining()).toEqual([19, 19]);
     tw.free();
   });
 
@@ -71,6 +70,36 @@ describe('table physics', () => {
     expect(run(a)).toEqual(run(b));
     a.free();
     b.free();
+    tw.free();
+  });
+});
+
+describe('king respawn', () => {
+  it('returns a fallen king to its starting square', () => {
+    const tw = TableWorld.create(R);
+    simulate(tw, 0.3);
+    const king = pieceAt(5, 9);
+    const start = tw.position(king)!.clone();
+    tw.removePiece(king);
+    expect(tw.respawnKing(PLAYER)).toBe(true);
+    expect(tw.pieces[king].out).toBe(false);
+    expect(tw.position(king)!.distanceTo(start)).toBeLessThan(0.5);
+    expect(tw.respawnKing(PLAYER)).toBe(false);
+    tw.free();
+  });
+
+  it('uses the nearest free square when the start square is taken', () => {
+    const tw = TableWorld.create(R);
+    simulate(tw, 0.3);
+    const king = pieceAt(5, 9);
+    const start = tw.position(king)!.clone();
+    tw.removePiece(king);
+    // Move a pawn onto the king's square.
+    tw.body(pieceAt(5, 7))!.setTranslation(start, true);
+    expect(tw.respawnKing(PLAYER)).toBe(true);
+    const pos = tw.position(king)!;
+    expect(pos.distanceTo(start)).toBeGreaterThan(3);
+    expect(boardUnder(pos)).toBe(PLAYER);
     tw.free();
   });
 });

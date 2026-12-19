@@ -1,7 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3 } from 'three';
 import { INITIAL_PLACEMENT, PIECE_SPECS, type PieceKind, type PieceSpec } from '../game/pieces';
-import { nextFlipped } from '../game/rules';
 import {
   BOARD,
   BOARD_FRAMES,
@@ -42,8 +41,7 @@ export const PHYSICS = {
 export interface PieceState {
   id: number;
   kind: PieceKind;
-  initialOwner: Side;
-  flipped: boolean;
+  owner: Side;
   out: boolean;
 }
 
@@ -86,8 +84,7 @@ export class TableWorld {
         const state: PieceState = {
           id: pieces.length,
           kind: placement.kind,
-          initialOwner: frame.side,
-          flipped: false,
+          owner: frame.side,
           out: false,
         };
         pieces.push(state);
@@ -192,33 +189,56 @@ export class TableWorld {
     return true;
   }
 
-  /**
-   * Resolves a settled position: pieces not resting on a board leave the game, and face
-   * states are updated. Returns ids that newly went out and ids whose face changed.
-   */
-  resolve(): { out: number[]; turned: number[] } {
+  /** Removes pieces that came to rest off the boards (e.g. on a komadai); returns their ids. */
+  resolve(): number[] {
     const out: number[] = [];
-    const turned: number[] = [];
-    const up = new Vector3();
     for (const p of this.pieces) {
       if (p.out) continue;
-      const body = this.bodies.get(p.id);
-      if (!body) continue;
-      const pos = vec(body.translation());
-      const side = boardUnder(pos);
-      if (side === null) {
+      const pos = this.position(p.id);
+      if (pos && boardUnder(pos) === null) {
         this.removePiece(p.id);
         out.push(p.id);
-        continue;
-      }
-      up.set(0, 1, 0).applyQuaternion(quat(body.rotation()));
-      const flipped = nextFlipped(p.flipped, up.dot(BOARD_FRAMES[side].normal));
-      if (flipped !== p.flipped) {
-        p.flipped = flipped;
-        turned.push(p.id);
       }
     }
-    return { out, turned };
+    return out;
+  }
+
+  /** Non-king pieces of each side still in play. */
+  remaining(): [number, number] {
+    const counts: [number, number] = [0, 0];
+    for (const p of this.pieces) if (!p.out && p.kind !== 'K') counts[p.owner]++;
+    return counts;
+  }
+
+  /**
+   * Puts a fallen king back on its starting square, or the nearest free square of its camp.
+   * Returns false if the king is still in play.
+   */
+  respawnKing(side: Side): boolean {
+    const king = this.pieces.find((p) => p.kind === 'K' && p.owner === side);
+    if (!king || !king.out) return false;
+    const frame = BOARD_FRAMES[side];
+    const others = this.pieces.filter((p) => !p.out).map((p) => this.position(p.id)!);
+    const spec = PIECE_SPECS.K;
+    let best: Vector3 | null = null;
+    let bestScore = Infinity;
+    for (let rank = 9; rank >= 1; rank--) {
+      for (let file = 1; file <= 9; file++) {
+        const score = Math.abs(file - 5) + (9 - rank) * 1.1;
+        if (score >= bestScore) continue;
+        const local = squareLocal(file, rank);
+        local.y = spec.thickness / 2 + 0.3;
+        const pos = local.applyMatrix4(frame.matrix);
+        if (others.every((o) => o.distanceTo(pos) > 3.4)) {
+          best = pos;
+          bestScore = score;
+        }
+      }
+    }
+    if (!best) return false;
+    king.out = false;
+    this.addPieceBody(king, best, frame.quaternion);
+    return true;
   }
 
   position(id: number): Vector3 | null {
@@ -292,33 +312,27 @@ export function buildTable(R: Rapier, world: RAPIER.World): void {
       );
     }
   }
+  // Komadai lie on their side: two square plates joined by a waisted column along x.
+  const half = KOMADAI_HEIGHT / 2;
   for (const base of komadaiPositions()) {
-    const half = KOMADAI.top / 2;
-    addBox(
-      R,
-      world,
-      new Vector3(half, KOMADAI.plate / 2, half),
-      new Vector3(base.x, KOMADAI_HEIGHT - KOMADAI.plate / 2, base.z),
-      identity,
-      PHYSICS.surfaceFriction,
-    );
-    const legH = KOMADAI_HEIGHT - KOMADAI.plate;
-    const off = half - KOMADAI.legSize;
-    for (const [dx, dz] of [
-      [off, off],
-      [-off, off],
-      [off, -off],
-      [-off, -off],
-    ]) {
+    for (const sign of [1, -1]) {
       addBox(
         R,
         world,
-        new Vector3(KOMADAI.legSize / 2, legH / 2, KOMADAI.legSize / 2),
-        new Vector3(base.x + dx, legH / 2, base.z + dz),
+        new Vector3(KOMADAI.plate / 2, half, half),
+        new Vector3(base.x + sign * (KOMADAI.length / 2 - KOMADAI.plate / 2), half, base.z),
         identity,
         PHYSICS.surfaceFriction,
       );
     }
+    addBox(
+      R,
+      world,
+      new Vector3(KOMADAI.length / 2 - KOMADAI.plate, KOMADAI.waist, KOMADAI.waist),
+      new Vector3(base.x, half, base.z),
+      identity,
+      PHYSICS.surfaceFriction,
+    );
   }
 }
 

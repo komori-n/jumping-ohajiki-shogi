@@ -99,10 +99,6 @@ export class Sfx {
     [523, 784, 1046, 1568].forEach((f, i) => this.tone(f, f, 0.18, 'triangle', 0.18, i * 0.06));
   }
 
-  combo(n: number): void {
-    for (let i = 0; i < Math.min(n, 6); i++) this.tone(600 + i * 150, 900 + i * 200, 0.12, 'square', 0.12, i * 0.07);
-  }
-
   turn(): void {
     this.tone(880, 1320, 0.12, 'sine', 0.15);
     this.tone(1320, 1760, 0.12, 'sine', 0.12, 0.1);

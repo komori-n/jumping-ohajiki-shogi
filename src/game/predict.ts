@@ -11,7 +11,8 @@ const TOUCHDOWN_HEIGHT = 1.3;
 
 /**
  * Predicts a flick by simulating the piece alone on the empty table with the real physics
- * engine. Other pieces are ignored, so the result is the path until the first touchdown.
+ * engine. Other pieces are ignored. With `untilTakeoff` the path stops where the piece
+ * leaves its board, so the guide shows the aim without revealing the landing point.
  */
 export class TrajectoryProbe {
   private readonly world: RAPIER.World;
@@ -34,7 +35,15 @@ export class TrajectoryProbe {
     return body;
   }
 
-  predict(kind: PieceKind, pos: Vector3, rot: Quaternion, side: Side, dir: Vector3, power: number): Vector3[] {
+  predict(
+    kind: PieceKind,
+    pos: Vector3,
+    rot: Quaternion,
+    side: Side,
+    dir: Vector3,
+    power: number,
+    untilTakeoff = false,
+  ): Vector3[] {
     const body = this.body(kind);
     body.setEnabled(true);
     body.setTranslation(pos, true);
@@ -65,7 +74,10 @@ export class TrajectoryProbe {
       const under = boardUnder(p);
       const height = under === null ? Infinity : toLocal(BOARD_FRAMES[under], p, local).y;
       if (!airborne) {
-        if (under !== side || height > TOUCHDOWN_HEIGHT + 0.6) airborne = true;
+        if (under !== side || height > TOUCHDOWN_HEIGHT + 0.6) {
+          airborne = true;
+          if (untilTakeoff) break;
+        }
         const v = body.linvel();
         if (!airborne && i > 4 && Math.hypot(v.x, v.y, v.z) < 2) break;
       } else if (under !== null && height < TOUCHDOWN_HEIGHT) {

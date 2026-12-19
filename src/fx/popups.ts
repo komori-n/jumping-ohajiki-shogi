@@ -1,6 +1,6 @@
 import { Vector3, type PerspectiveCamera } from 'three';
 
-export type PopupStyle = 'ko' | 'flip' | 'combo' | 'info' | 'danger';
+export type PopupStyle = 'ko' | 'flip' | 'info' | 'danger';
 
 /** Big animated DOM text bursts, optionally anchored to a world position. */
 export class Popups {

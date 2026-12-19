@@ -67,7 +67,6 @@ export class Slingshot {
   private readonly arrowMat = new MeshBasicMaterial({ color: '#fff', transparent: true, opacity: 0.95 });
   private readonly band: Line;
   private readonly dots: Mesh[] = [];
-  private readonly landing: Mesh;
 
   constructor(
     private readonly dom: HTMLElement,
@@ -97,11 +96,7 @@ export class Slingshot {
       this.dots.push(d);
       this.guide.add(d);
     }
-    this.landing = new Mesh(
-      new CylinderGeometry(2.2, 2.2, 0.15, 32),
-      new MeshBasicMaterial({ color: '#ffe600', transparent: true, opacity: 0.7, blending: AdditiveBlending }),
-    );
-    this.guide.add(this.arrow, this.band, this.landing);
+    this.guide.add(this.arrow, this.band);
     this.guide.visible = false;
     scene.add(this.guide);
 
@@ -238,7 +233,7 @@ export class Slingshot {
     const path = this.path;
     this.dots.forEach((d, i) => {
       const p = path[i + 1];
-      d.visible = p !== undefined && i + 1 < path.length - 1;
+      d.visible = p !== undefined;
       if (p) {
         d.position.copy(p);
         const m = d.material as MeshBasicMaterial;
@@ -246,9 +241,6 @@ export class Slingshot {
         m.opacity = 0.9 - (i / this.dots.length) * 0.5;
       }
     });
-    const end = path[path.length - 1];
-    this.landing.visible = end !== undefined && path.length > 2;
-    if (end) this.landing.position.copy(end);
 
     if (now - this.lastPullSound > 70) {
       this.lastPullSound = now;
