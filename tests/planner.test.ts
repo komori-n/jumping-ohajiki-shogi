@@ -101,12 +101,15 @@ describe('CPU tactics (つよい)', () => {
     for (let seed = 100; seed < 104; seed++) {
       const { shot } = planShot(R, snap, HARD, seed);
       if (tw.pieces[shot!.pieceId].kind === 'K') continue;
-      // Any other piece is moved only to safety in the upper half of its own board.
+      // Any other piece is moved only to safety in the top two ranks of its own board (a
+      // move to the middle ranks gains nothing), away from the centre lane.
       const sim = TableWorld.fromSnapshot(R, snap);
       simulateShot(sim, shot!);
       const pos = sim.position(shot!.pieceId)!;
       expect(boardUnder(pos)).toBe(CPU);
-      expect(toLocal(BOARD_FRAMES[CPU], pos).z).toBeLessThan(0);
+      const l = toLocal(BOARD_FRAMES[CPU], pos);
+      expect(l.z).toBeLessThan(-10.5);
+      expect(Math.abs(l.x)).toBeGreaterThan(6);
       sim.free();
     }
     tw.free();
@@ -133,6 +136,35 @@ describe('CPU tactics (つよい)', () => {
     expect(place(-11)).toBeCloseTo(place(14), 3);
     const snap = tw.snapshot();
     for (let seed = 200; seed < 203; seed++) expect(planShot(R, snap, HARD, seed).shot!.category).not.toBe('retreat');
+    tw.free();
+  });
+
+  it('pushes an invading king off its board instead of passing', async () => {
+    const { tw, Vector3, BOARD_FRAMES } = await setup();
+    const f = BOARD_FRAMES[CPU];
+    const cpuPieces = tw.pieces.filter((p) => p.owner === CPU && p.kind !== 'K');
+    const pawns = cpuPieces.filter((p) => p.kind === 'P').slice(0, 3);
+    for (const p of cpuPieces) if (!pawns.includes(p)) tw.removePiece(p.id);
+    // Two pawns stacked on one file, one more on the side.
+    [[-3, 0], [-3, 6], [10, 2]].forEach(([x, z], i) => {
+      tw.body(pawns[i].id)!.setTranslation(new Vector3(x, 0.6, z).applyMatrix4(f.matrix), true);
+      tw.body(pawns[i].id)!.setRotation(f.quaternion, true);
+    });
+    for (const p of tw.pieces.filter((p) => p.owner === PLAYER && p.kind !== 'K').slice(4)) tw.removePiece(p.id);
+    const raider = tw.pieces.find((p) => p.owner === PLAYER && p.kind === 'K')!;
+    tw.body(raider.id)!.setTranslation(new Vector3(0, 1, -12).applyMatrix4(f.matrix), true);
+    tw.body(raider.id)!.setRotation(f.quaternion, true);
+    for (let i = 0; i < 150; i++) tw.step();
+    const snap = tw.snapshot();
+    for (let seed = 300; seed < 303; seed++) {
+      const { shot } = planShot(R, snap, HARD, seed);
+      const sim = TableWorld.fromSnapshot(R, snap);
+      const before = sim.remaining()[PLAYER];
+      simulateShot(sim, shot!);
+      // Either the intruder is gone or the shot took pieces: never a quiet move.
+      expect(sim.pieces[raider.id].out || sim.remaining()[PLAYER] < before).toBe(true);
+      sim.free();
+    }
     tw.free();
   });
 

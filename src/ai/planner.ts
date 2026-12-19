@@ -226,6 +226,15 @@ function laneBlockers(tw: TableWorld, side: Side): { count: number; ids: number[
   return { count: best?.length ?? 0, ids: blocked ? [...all] : [], straight: blocked ? straight : [] };
 }
 
+/** Whether another own piece already sits in the `sx` (-1 left, 1 right) safe corner. */
+function cornerTaken(tw: TableWorld, side: Side, sx: number, except: number): boolean {
+  return tw.pieces.some((p) => {
+    if (p.out || p.owner !== side || p.id === except || p.kind === 'K') return false;
+    const at = localOn(tw, p.id);
+    return at !== null && at.side === side && at.l.z < SAFE_ROWS_Z && Math.sign(at.l.x) === sx && Math.abs(at.l.x) > 5;
+  });
+}
+
 /** World point on `side`'s board for board-local x/z. */
 function boardPoint(side: Side, x: number, z: number): Vector3 {
   return new Vector3(x, 0, z).applyMatrix4(BOARD_FRAMES[side].matrix);
@@ -325,7 +334,7 @@ function generateCandidates(
   if (blockers.length > 0 && enemyTargets.length > 0) weights.push(['opener', book || earlyOpener ? 1.2 : 0.25]);
   const kingIntrudes = intruders.some((id) => tw.pieces[id].kind === 'K');
   // Endgame race: with the enemy nearly wiped out, tempo spent on defense is mostly wasted.
-  if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.2 : 0.4) : 0.15]);
+  if (intruders.length > 0 && onOwn.length > 0) weights.push(['evict', kingIntrudes ? (race ? 0.3 : 0.55) : 0.15]);
   // With the enemy king already inside, a retreat only wastes the move.
   if (exposed.length > 0 && !kingIntrudes) weights.push(['retreat', (0.08 + 0.4 * guard) * (race ? 0.35 : 1)]);
   if (shooters.length > 0 && enemyTargets.length > 0) weights.push(['jump', 0.1]);
@@ -396,17 +405,24 @@ function generateCandidates(
       // Our king risks only tempo, so it does most of the evicting.
       const pieceId = kingOnOwn && rand() < 0.65 ? king! : pick(onOwn);
       const angle = (angleToward(tw, pieceId, t) ?? 0) + (rand() - 0.5) * 0.1;
-      const power = aimPower(tw, probe, pieceId, angle, t, -6 - rand() * 10, 0.05, 0.8) ?? 0.4;
+      // Pushing a piece off the top edge from below takes a hard shot: about 0.65 for the
+      // king, 0.9 for a pawn. A weaker one only nudges it and wastes the move.
+      const min = tw.pieces[pieceId].kind === 'K' ? 0.7 : 0.88;
+      const aimed = aimPower(tw, probe, pieceId, angle, t, -8 - rand() * 12, 0.05, 1);
+      const power = rand() < 0.5 || aimed === null ? min + rand() * (1 - min) : Math.max(min, aimed);
       add({ pieceId, angle, power });
       continue;
     }
     if (category === 'retreat') {
-      // Gather the piece in the top rows of its own corner (upper left/right), clear of
-      // the king's centre lane: incoming pieces slide downhill and miss it there.
+      // Park the piece 1.5 squares below the top edge in an upper corner, clear of the
+      // king's centre lane: incoming pieces slide downhill and miss it there. Each corner
+      // holds one piece; prefer the free one (the nearer one when both are free).
       const pieceId = pick(exposed);
       const o = localOn(tw, pieceId)!;
-      const sx = o.l.x === 0 ? (rand() < 0.5 ? -1 : 1) : Math.sign(o.l.x);
-      const goal = boardPoint(side, sx * (5 + rand() * 8), -7 - rand() * 6);
+      const free = [-1, 1].filter((sx) => !cornerTaken(tw, side, sx, pieceId));
+      const near = o.l.x === 0 ? (rand() < 0.5 ? -1 : 1) : Math.sign(o.l.x);
+      const sx = free.length === 1 ? free[0] : near;
+      const goal = boardPoint(side, sx * (SAFE_X + (rand() - 0.5) * 2), SAFE_Z + (rand() - 0.5) * 1.5);
       const angle = (angleToward(tw, pieceId, goal) ?? 0) + (rand() - 0.5) * 0.06;
       const power = aimPower(tw, probe, pieceId, angle, goal, 0, 0.05, 0.7) ?? 0.3;
       add({ pieceId, angle, power });
@@ -463,11 +479,19 @@ function edgeDistance(pos: Vector3): number {
   return Math.min(BOARD.width / 2 - Math.abs(l.x), BOARD.depth / 2 - Math.abs(l.z));
 }
 
+/** Board-local z of a safe spot: 1.5 squares below the top edge (between ranks 1 and 2). */
+const SAFE_Z = -13.5;
+/** Board-local |x| of the two safe corners (files 2 to 3 from either side). */
+const SAFE_X = 11;
+/** Pieces above this z (the top two ranks) are out of reach of pieces sliding downhill. */
+const SAFE_ROWS_Z = -11.5;
+
 /**
  * How likely a piece of `owner` at `pos` is to be knocked off (0 = safe, 1 = on the brink).
- * On its own board a piece is safe in the top rows: incoming pieces land and slide downhill,
- * so the low rows near the outer edge are where pieces get swept off. A piece stranded on
- * the enemy board is always fairly exposed.
+ * On its own board only the top two ranks are safe: incoming pieces land near the top and
+ * slide downhill through everything below, so a piece on rank 3 lasts hardly longer than one
+ * on rank 7. The top centre is where an enemy king lands, so the upper corners are safest.
+ * A piece stranded on the enemy board is always fairly exposed.
  */
 function danger(pos: Vector3, owner: Side): number {
   const side = boardUnder(pos);
@@ -480,10 +504,12 @@ function danger(pos: Vector3, owner: Side): number {
     const d = Math.min(toOuter, toSide, toInner + 4);
     return Math.max(0.6, Math.max(0, 9 - d) / 9);
   }
-  const row = Math.min(1, Math.max(0, (l.z + 9) / 25));
+  const below = l.z - SAFE_ROWS_Z;
+  const row = below <= 0 ? 0 : below < 3 ? (below / 3) * 0.7 : 0.7 + 0.3 * Math.min(1, (below - 3) / 18);
   const edge = (Math.max(0, 3.5 - toSide) / 3.5) * 0.6;
   const inner = (Math.max(0, 2 - toInner) / 2) * 0.5;
-  return Math.max(row, edge, inner);
+  const centre = below <= 0 ? (Math.max(0, 6 - Math.abs(l.x)) / 6) * 0.3 : 0;
+  return Math.max(row, edge, inner, centre);
 }
 
 /** How much protecting exposed pieces matters: little in the opening, a lot when few remain. */
@@ -497,14 +523,20 @@ const KING_RAID = 35;
 const LANE_BLOCK = 8;
 
 /** Own pieces within this distance (cm) of each other can be swept off together. */
-const CLUSTER_RADIUS = 6;
+const CLUSTER_RADIUS = 7;
+/** Own pieces closer than this sideways (cm) and this far apart along the slope share a file. */
+const COLUMN_WIDTH = 3.2;
+const COLUMN_LENGTH = 20;
 /**
  * Risk of each own piece while the enemy king sits on our board: it can sweep from anywhere,
  * so moving a piece around the board does not delay its loss.
  */
 const INVADED_RISK = 0.6;
 
-/** Extra risk (in piece-value units): own pieces bunched together, where one shot takes several. */
+/**
+ * Extra risk (in piece-value units): own pieces bunched together or lined up along the slope,
+ * where one shot takes several.
+ */
 function exposurePenalty(tw: TableWorld, side: Side): number {
   const own = tw.pieces
     .filter((p) => !p.out && p.owner === side && p.kind !== 'K')
@@ -515,6 +547,10 @@ function exposurePenalty(tw: TableWorld, side: Side): number {
     for (let j = i + 1; j < own.length; j++) {
       const d = Math.hypot(own[i].at.l.x - own[j].at.l.x, own[i].at.l.z - own[j].at.l.z);
       if (d < CLUSTER_RADIUS) penalty += Math.min(own[i].v, own[j].v) * 0.25 * (1 - d / CLUSTER_RADIUS);
+      // Lined up along the slope: one piece sliding down the file takes both.
+      const dx = Math.abs(own[i].at.l.x - own[j].at.l.x);
+      const dz = Math.abs(own[i].at.l.z - own[j].at.l.z);
+      if (dx < COLUMN_WIDTH && dz < COLUMN_LENGTH) penalty += Math.min(own[i].v, own[j].v) * 0.3 * (1 - dx / COLUMN_WIDTH);
     }
   }
   return penalty;
@@ -568,7 +604,8 @@ export function scoreOutcome(before: Summary[], after: TableWorld, side: Side): 
     }
   }
   score -= LANE_BLOCK * Math.min(2, laneBlockers(after, side).count);
-  score -= exposurePenalty(after, side) * ownWeight * 12 * guard;
+  // With the enemy king inside, rearranging the formation only wastes the move.
+  if (!invaded) score -= exposurePenalty(after, side) * ownWeight * 12 * guard;
   return score;
 }
 
