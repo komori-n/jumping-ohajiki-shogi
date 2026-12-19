@@ -33,7 +33,6 @@ export class Hud {
   onStart: (d: DifficultyKey) => void = () => {};
   onAgain: () => void = () => {};
   onTitle: () => void = () => {};
-  onView: () => void = () => {};
   onSound: () => void = () => {};
 
   constructor() {
@@ -48,7 +47,6 @@ export class Hud {
     // From the title screen the link card and hashtag say it all.
     this.wireShare('btn-title-post', 'btn-title-share', () => '');
     $('btn-retire').addEventListener('click', () => this.onTitle());
-    $('btn-view').addEventListener('click', () => this.onView());
     this.soundBtn.addEventListener('click', () => this.onSound());
   }
 

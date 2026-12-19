@@ -6,6 +6,8 @@
   --purple: #b55cff;
   --orange: #ff7a00;
   --font: 'Noto Serif JP', 'Hiragino Mincho ProN', serif;
+  /* Punchy display face for cut-ins and the result. */
+  --font-pop: 'Dela Gothic One', 'Noto Serif JP', sans-serif;
 }
 
 * {
@@ -380,8 +382,8 @@ button {
 }
 
 .result-text {
-  font-family: var(--font);
-  font-weight: 900;
+  font-family: var(--font-pop);
+  font-weight: 400;
   font-size: clamp(64px, 20vw, 140px);
   line-height: 1;
   animation: result-in 0.8s cubic-bezier(0.2, 2, 0.4, 1);
@@ -431,8 +433,8 @@ button {
 .popup {
   position: absolute;
   transform: translate(-50%, -50%) rotate(var(--tilt, 0deg));
-  font-family: var(--font);
-  font-weight: 900;
+  font-family: var(--font-pop);
+  font-weight: 400;
   white-space: nowrap;
   animation: popup 1.4s cubic-bezier(0.2, 1.8, 0.4, 1) forwards;
   -webkit-text-stroke: 2px #2a0845;

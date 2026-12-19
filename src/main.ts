@@ -1,4 +1,5 @@
 import '@fontsource/noto-serif-jp/900.css';
+import '@fontsource/dela-gothic-one/400.css';
 import './style.css';
 import { Sfx } from './fx/audio';
 import { CameraRig } from './fx/cameraRig';
@@ -63,7 +64,6 @@ async function main(): Promise<void> {
     hud.showTitle();
     rig.setView('side');
   };
-  hud.onView = () => rig.nextView();
   hud.onSound = () => {
     sfx.unlock();
     sfx.setMuted(!sfx.muted);

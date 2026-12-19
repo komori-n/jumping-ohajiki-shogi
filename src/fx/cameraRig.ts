@@ -1,7 +1,7 @@
 import { MOUSE, TOUCH, Vector3, type PerspectiveCamera } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-export type ViewName = 'player' | 'side' | 'top' | 'enemy';
+export type ViewName = 'player' | 'side';
 
 interface ViewSpec {
   /** Direction from the target toward the camera. */
@@ -15,14 +15,10 @@ interface ViewSpec {
 const VIEWS: Record<ViewName, ViewSpec> = {
   player: { dir: new Vector3(0, 124, 50).normalize(), target: new Vector3(0, 12, 8), fitW: 48, fitH: 112 },
   side: { dir: new Vector3(110, 50, 18).normalize(), target: new Vector3(0, 18, 0), fitW: 125, fitH: 70 },
-  top: { dir: new Vector3(0, 150, 4).normalize(), target: new Vector3(0, 15, 0), fitW: 46, fitH: 96 },
-  enemy: { dir: new Vector3(0, 124, -50).normalize(), target: new Vector3(0, 12, -8), fitW: 48, fitH: 112 },
 };
 
 /** Camera distance (cm) while chasing a flicked piece. */
 const CHASE_DISTANCE = 62;
-
-export const VIEW_ORDER: ViewName[] = ['player', 'side', 'top', 'enemy'];
 
 /** Orbit camera with preset views, follow mode for flying pieces, zoom punches and shake. */
 export class CameraRig {
@@ -67,12 +63,6 @@ export class CameraRig {
     this.view = name;
     this.goalPos = this.viewPosition(name);
     this.goalTarget = VIEWS[name].target.clone();
-  }
-
-  nextView(): ViewName {
-    const next = VIEW_ORDER[(VIEW_ORDER.indexOf(this.view) + 1) % VIEW_ORDER.length];
-    this.setView(next);
-    return next;
   }
 
   /**

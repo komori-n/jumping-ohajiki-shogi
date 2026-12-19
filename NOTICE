@@ -14,3 +14,6 @@ This product bundles third-party software:
 - Noto Serif JP via @fontsource/noto-serif-jp (https://fontsource.org/)
   - SIL Open Font License 1.1, Copyright Google Inc.
     (full text: public/licenses/OFL-NotoSerifJP.txt)
+- Dela Gothic One via @fontsource/dela-gothic-one (https://fontsource.org/)
+  - SIL Open Font License 1.1, Copyright 2020 The Dela Gothic Project Authors
+    (full text: public/licenses/OFL-DelaGothicOne.txt)
