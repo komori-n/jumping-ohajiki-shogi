@@ -74,9 +74,9 @@ export class Hud {
     $('btn-again').addEventListener('click', () => this.onAgain());
     $('btn-title').addEventListener('click', () => this.onTitle());
     const result = () => `ジャンプ台おはじき将棋で${this.brag}`;
-    this.wireShare('res-x', 'res-sheet', result);
+    this.wirePost('res-x', result);
     // From the title screen the link card and hashtag say it all.
-    this.wireShare('top-x', 'top-sheet', () => '');
+    this.wirePost('top-x', () => '');
     $('btn-retire').addEventListener('click', () => this.onTitle());
     this.soundBtn.addEventListener('click', () => this.onSound());
   }
@@ -146,21 +146,12 @@ export class Hud {
     });
   }
 
-  /** Hooks up an X post button and an OS share-sheet button (removed where unsupported). */
-  private wireShare(postId: string, shareId: string, text: () => string): void {
-    $(postId).addEventListener('click', () => {
+  /** Hooks up a button that opens the X (Twitter) post composer. */
+  private wirePost(buttonId: string, text: () => string): void {
+    $(buttonId).addEventListener('click', () => {
       const body = text();
       const q = new URLSearchParams({ ...(body ? { text: `${body}\n` } : {}), url: pageUrl(), hashtags: HASHTAG });
       window.open(`https://x.com/intent/post?${q}`, '_blank', 'noopener');
-    });
-    const share = $(shareId);
-    if (typeof navigator.share !== 'function') {
-      share.remove();
-      return;
-    }
-    share.addEventListener('click', () => {
-      // A rejection only means the user dismissed the sheet.
-      navigator.share({ title: document.title, text: `${text()} #${HASHTAG}`.trim(), url: pageUrl() }).catch(() => undefined);
     });
   }
 
