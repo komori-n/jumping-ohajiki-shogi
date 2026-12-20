@@ -12,7 +12,8 @@ This product bundles third-party software:
 - Rapier physics engine, @dimforge/rapier3d-compat (https://rapier.rs/)
   - Apache License 2.0, Copyright 2020 Dimforge EURL
 - Noto Serif JP via @fontsource/noto-serif-jp (https://fontsource.org/)
-  - SIL Open Font License 1.1, Copyright Google Inc.
+  - SIL Open Font License 1.1, Copyright 2017-2024 Adobe (http://www.adobe.com/),
+    with Reserved Font Name 'Source'. Derived from Source Han Serif.
     (full text: public/licenses/OFL-NotoSerifJP.txt)
 - Dela Gothic One via @fontsource/dela-gothic-one (https://fontsource.org/)
   - SIL Open Font License 1.1, Copyright 2020 The Dela Gothic Project Authors
